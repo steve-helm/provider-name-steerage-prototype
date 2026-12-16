@@ -1,0 +1,2105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Know before you go. · Provider name steerage prototype</title>
+<link rel="icon" href="data:," />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!--
+  Static prototype of steering members toward a provider name search when a
+  copay search hits the result limit. A capped search shows a "Looking for a
+  specific doctor?" card partway down the list (?at=N makes it the Nth item, default 15).
+  Everything is mocked in this file: the typeahead response, the copay results,
+  and the provider directory. No backend is called.
+  Styling mirrors the shopping-tool design tokens (app/globals.css).
+-->
+<style>
+  :root {
+    --white: #fff;
+    --gray-50: #f9fafb; --gray-100: #f3f4f6; --gray-200: #e5e7eb; --gray-300: #d1d5db; --gray-400: #9ca3af;
+    --gray-500: #6b7280; --gray-600: #4b5563; --gray-900: #111827;
+    --red-50: #fef2f2; --red-700: #b91c1c; --blue-500: #3b82f6; --blue-600: #2563eb; --purple-50: #ededfd;
+    --grey-50: #f0f1f3; --grey-100: #e1e3e6; --grey-200: #c5c7cb; --grey-300: #a6aab3;
+    --grey-400: #898e99; --grey-500: #6b7280; --grey-600: #565b66; --grey-700: #40444d;
+    --grey-900: #15171a;
+    --blue-50: #eff6ff; --blue-100: #dbeafe; --blue-300: #93c5fd; --blue-700: #1d4ed8;
+    --green-50: #ecfdf5; --green-100: #d1fae5; --green-600: #059669; --green-700: #047857; --green-800: #065f46;
+    --orange-50: #fff2ed; --orange-100: #ffe4db; --orange-200: #ffc9b8; --orange-700: #99472d; --orange-800: #66301f;
+    --purple-100: #dadafa; --purple-200: #b6b6f5; --purple-500: #4848e6;
+    --primary: #1d1d5c;
+    --accent: #e1e3e6;
+    --input: #a6aab3;
+    --ring: #898e99;
+    --muted: #565b66;
+    --font-inter: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-poppins: 'Poppins', ui-sans-serif, system-ui, sans-serif;
+    --header-h: 96px;
+    --bar-h: 36px;
+    --chrome-h: calc(var(--bar-h) + var(--header-h));
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: var(--font-inter); color: var(--grey-900); min-height: 100vh; display: flex; flex-direction: column; background: #fff; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+  textarea { font: inherit; }
+  [hidden] { display: none !important; }
+  svg.icon { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+  /* Typography (typo-* utilities) */
+  .typo-heading-6 { font-family: var(--font-poppins); font-weight: 500; font-size: 16px; margin: 0; }
+  .typo-subtitle-1 { font-weight: 500; font-size: 14px; margin: 0; }
+  .typo-body-1 { font-size: 14px; margin: 0; }
+  .typo-body-2 { font-size: 12px; margin: 0; }
+  @media (min-width: 1024px) {
+    .typo-heading-6 { font-size: 18px; }
+    .typo-subtitle-1, .typo-body-1 { font-size: 16px; }
+    .typo-body-2 { font-size: 14px; }
+  }
+  .muted { color: var(--muted); }
+
+  /* Header */
+  .page-top { position: sticky; top: 0; z-index: 1000; }
+  .header { height: var(--header-h); background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 1px 3px rgba(0,0,0,.1); padding: 0 24px; display: flex; align-items: center; gap: 16px; }
+  .logo { display: flex; flex-direction: column; align-items: center; }
+  .logo img { width: 148px; height: 30px; object-fit: contain; }
+  .logo span { font-size: 8px; font-weight: 500; margin-top: 2px; }
+  .spacer { flex: 1; }
+
+  /* Prototype bar: laid out like the impersonation bar, in a quiet tan */
+  .proto-bar { height: var(--bar-h); display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 16px; background: #faf6ea; border-bottom: 1px solid #efe7d2; color: #6f5f3a; font-size: 13px; white-space: nowrap; }
+  .proto-note { display: inline-flex; align-items: center; gap: 6px; }
+  .proto-note .icon { width: 14px; height: 14px; }
+  .variant-toggle { display: inline-flex; align-items: center; gap: 2px; border-radius: 999px; background: rgba(111,95,58,.08); padding: 2px; font-size: 12px; }
+  .proto-divider { width: 1px; height: 16px; background: #e2d6b6; }
+  .variant-label { margin-right: -8px; color: #8a7a52; }
+  .variant-toggle button { white-space: nowrap; border-radius: 999px; padding: 2px 10px; font-weight: 500; color: #6f5f3a; transition: background .15s, color .15s, box-shadow .15s; }
+  .variant-toggle button:hover { color: var(--grey-900); }
+  .variant-toggle button[aria-checked="true"] { background: #fff; color: var(--grey-900); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  @media (max-width: 479px) { .variant-label { display: none; } .proto-bar { gap: 10px; } }
+  @media (max-width: 359px) { .proto-divider { display: none; } }
+  .user { display: flex; align-items: center; gap: 16px; color: var(--grey-700); font-size: 13px; font-weight: 600; }
+  .avatar { width: 40px; height: 40px; border-radius: 999px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 14px; font-weight: 400; }
+  @media (max-width: 1023px) { .user .name { display: none; } }
+
+  /* Search hero */
+  .hero { background: linear-gradient(135deg, #1e3a8a, #1d4ed8 50%, #2563eb); display: flex; justify-content: center; }
+  .hero-inner { width: 100%; max-width: 940px; padding: 0 20px; margin: 60px 0 24px; }
+  @media (min-width: 1024px) { .hero-inner { padding: 0; margin: 64px 0 80px; } }
+  .hero h1 { color: #fff; font-weight: 400; font-size: 24px; line-height: 1.25; margin: 0 0 24px; }
+  .hero h1 .hl { color: var(--blue-300); font-weight: 500; }
+  @media (min-width: 768px) { .hero h1 { font-size: 36px; } }
+  .search-form { background: #fff; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.05); padding: 12px; display: flex; flex-direction: column; gap: 16px; }
+  @media (min-width: 640px) { .search-form { padding: 24px; } }
+  @media (min-width: 1024px) { .search-form { display: grid; grid-template-columns: 1fr 1fr auto; align-items: start; } }
+  .field { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .helper { font-size: 12px; color: var(--muted); padding: 0 4px; }
+  @media (min-width: 1024px) { .helper { white-space: nowrap; } }
+  .trigger { width: 100%; display: flex; flex-direction: column; border: 1px solid var(--input); border-radius: 6px; background: #fff; padding: 8px 16px; font-size: 14px; min-height: 40px; }
+  @media (min-width: 1024px) { .trigger { font-size: 16px; } }
+  .trigger .row { display: flex; width: 100%; align-items: flex-start; gap: 8px; }
+  .trigger .lead { flex: 1; white-space: pre-wrap; word-break: break-word; }
+  .trigger .lead.placeholder { color: var(--muted); }
+  .trigger .icon { margin-top: 3px; opacity: .5; }
+  .trigger hr { width: 100%; margin: 8px 0; border: 0; border-top: 1px solid var(--grey-100); }
+  .trigger .trail { font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; border-radius: 6px; font-size: 14px; height: 40px; padding: 8px 16px; background: var(--primary); color: #fff; transition: background .15s; }
+  .btn:hover { background: rgba(29,29,92,.9); }
+  .btn:disabled { opacity: .5; pointer-events: none; }
+  .btn-outline { background: #fff; color: var(--primary); border: 1px solid var(--primary); height: 36px; padding: 0 12px; }
+  .btn-outline:hover { background: var(--grey-50); }
+
+  /* Popover */
+  .popover { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; width: 100%; background: #fff; border: 1px solid var(--grey-100); border-radius: 6px; box-shadow: 0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -2px rgba(0,0,0,.1); overflow: hidden; animation: pop-in .12s ease-out; }
+  .field.service .popover { top: 46px; }
+  @media (min-width: 1024px) { .field.service .popover { width: calc(100% + 9rem); } }
+  @keyframes pop-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+  .search-row { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--grey-100); padding: 0 12px; }
+  .search-row > .icon { margin-top: 14px; opacity: .5; }
+  .search-row textarea { flex: 1; resize: none; overflow: hidden; border: 0; outline: none; background: transparent; padding: 12px 0; font-size: 14px; }
+  .search-row textarea::placeholder { color: var(--muted); }
+  .clear { margin-top: 10px; border-radius: 999px; padding: 2px; }
+  .clear:hover { background: var(--accent); }
+  .clear .icon { opacity: .5; }
+
+  /* Drill-down panels */
+  .viewport { overflow: hidden; transition: height .3s ease-out; }
+  .track { display: flex; align-items: flex-start; transition: transform .3s ease-out; }
+  .track.no-anim, .viewport.no-anim { transition: none; }
+  @media (prefers-reduced-motion: reduce) { .track, .viewport { transition: none; } }
+  .panel { width: 100%; flex-shrink: 0; }
+  .panel-list { max-height: min(55vh, 420px); overflow-y: auto; padding: 8px 0; }
+  .panel-list.dimmed { opacity: .5; pointer-events: none; transition: opacity .15s; }
+  .group-label { margin: 0; padding: 4px 12px 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .panel-head { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--grey-100); background: rgba(240,241,243,.6); padding: 10px 8px; }
+  .back { margin-top: 2px; border-radius: 6px; padding: 6px; color: var(--grey-700); }
+  .back:hover { background: var(--grey-100); }
+  .panel-head .titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .panel-head .eyebrow { font-size: 12px; color: var(--muted); }
+  .panel-head .title { font-size: 15px; font-weight: 500; }
+  .panel-head .desc { font-size: 12px; color: var(--muted); }
+  .option { width: 100%; display: flex; align-items: flex-start; gap: 8px; padding: 6px 16px; outline: none; }
+  .option:hover, .option:focus-visible { background: var(--grey-50); }
+  .option[aria-selected="true"] { background: var(--accent); }
+  .popular-option { width: calc(100% - 8px); margin: 0 4px; padding: 6px 12px; border-radius: 4px; font-size: 15px; line-height: 21px; }
+  .popular-option:hover, .popular-option:focus-visible { background: var(--accent); }
+  .option .text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .option .t1 { font-size: 15px; }
+  .option .t2 { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .option .caret { margin-top: 4px; color: var(--grey-400); transition: transform .15s, color .15s; }
+  .option:hover .caret, .option:focus-visible .caret { transform: translateX(2px); color: var(--grey-700); }
+  .sep { border: 0; border-top: 1px solid var(--grey-100); margin: 0; opacity: .6; }
+  .badge { display: inline-flex; align-items: center; justify-content: center; width: 80px; flex-shrink: 0; border-radius: 999px; padding: 2px 8px; margin-top: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .badge.reason { background: var(--blue-100); color: var(--blue-700); }
+  .badge.specialty { background: var(--green-100); color: var(--green-700); }
+  .badge.provider { background: var(--purple-100); color: #3b3bb8; }
+  .skeleton { background: var(--grey-100); border-radius: 6px; animation: pulse 1.5s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .5; } }
+  .empty { padding: 24px; text-align: center; font-size: 14px; }
+  .loc-option { width: 100%; padding: 10px 16px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+  .loc-option:hover { background: var(--grey-50); }
+  .loc-option .check { visibility: hidden; }
+  .loc-option[aria-selected="true"] .check { visibility: visible; }
+  .zip-trigger { flex-direction: row; align-items: center; justify-content: space-between; }
+
+  /* Popular */
+  .popular { width: 320px; margin: 32px auto 28px; }
+  @media (min-width: 640px) { .popular { width: 100%; max-width: 40rem; padding: 0 20px; } }
+  @media (min-width: 768px) { .popular { max-width: none; width: 940px; padding: 0; } }
+  @media (min-width: 640px) { .popular { margin-top: 64px; } }
+  .popular-grid { margin-top: 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px 0; }
+  @media (min-width: 1024px) { .popular-grid { display: flex; justify-content: space-between; } }
+  .popular-item { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100px; justify-self: center; }
+  .popular-item .circle { width: 80px; height: 80px; border-radius: 999px; background: var(--grey-50); display: grid; place-items: center; }
+  .popular-item img { width: 48px; height: 48px; }
+
+  /* Results */
+  .results { display: grid; flex: 1; }
+  @media (min-width: 1024px) { .results { grid-template-columns: 45% 55%; grid-template-rows: minmax(0, 1fr); flex: none; height: calc(100vh - var(--chrome-h)); min-height: 0; } }
+  .results-list { padding: 0 20px 80px; order: 2; }
+  .results-map { order: 1; height: 300px; position: relative; }
+  @media (min-width: 1024px) { .results-list { overflow: auto; order: 1; padding-bottom: 40px; } .results-map { order: 2; height: 100%; } }
+  .results-head { position: sticky; top: var(--chrome-h); z-index: 10; margin: 0 -20px; padding: 20px 20px 14px; background: #fff; transition: box-shadow .15s; }
+  @media (min-width: 1024px) { .results-head { top: 0; } }
+  .results-head.docked { box-shadow: 0 1px 0 var(--grey-100), 0 6px 12px -8px rgba(0,0,0,.15); }
+  .results-head .back-link { margin: 0 0 10px; }
+  .results-head .crumbs { flex-wrap: wrap; row-gap: 2px; }
+  .results-head .count { padding: 14px 0 0; }
+  .variant-slide .results-head { position: static; box-shadow: none; }
+
+  /* Slide-down variant: zero-height sticky anchor, the banner overlays the list */
+  .steer-dock { position: sticky; top: var(--chrome-h); z-index: 20; height: 0; margin: 0 -20px; }
+  @media (min-width: 1024px) { .steer-dock { top: 0; } }
+  .steer-dock-inner { padding: 12px 20px 14px; background: #fff; box-shadow: 0 1px 0 var(--grey-100), 0 10px 16px -10px rgba(0,0,0,.25); transform: translateY(-105%); visibility: hidden; transition: transform .35s cubic-bezier(.2,.8,.2,1), visibility 0s linear .35s; }
+  .steer-dock.shown .steer-dock-inner { transform: none; visibility: visible; transition: transform .35s cubic-bezier(.2,.8,.2,1), visibility 0s; }
+  .steer-dock .steer-card { animation: none; padding: 18px 20px; }
+  .steer-dock .steer-form { margin-top: 14px; }
+  @media (max-width: 639px) { .steer-dock .steer-icon { display: none; } .steer-dock .steer-card { padding: 14px 16px; } }
+  @media (prefers-reduced-motion: reduce) { .steer-dock-inner { transition: none; } }
+  #map { width: 100%; height: 100%; }
+  .crumbs { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+  .crumbs button:hover { color: var(--grey-900); }
+  .crumbs .current { color: var(--grey-900); }
+  .count { padding: 32px 0 20px; }
+  .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 20px; }
+  /* Result card: LockInCopayModal/v2/SearchResultCard */
+  .rcard { background: #fff; border-radius: 8px; border: 1px solid var(--gray-200); overflow: hidden; box-shadow: 0 1px 3px 0 rgba(0,0,0,.1), 0 1px 2px -1px rgba(0,0,0,.1); }
+  .rcard-body { padding: 16px; transition: background .15s; }
+  .rcard:hover .rcard-body, .rcard.active .rcard-body { background: var(--purple-50); }
+  .rcard.top:hover .rcard-body, .rcard.top.active .rcard-body { background: var(--green-50); }
+  .rcard-top { display: flex; align-items: flex-start; justify-content: space-between; }
+  .rcard h3 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 500; color: var(--gray-900); }
+  .rcard-addr { margin-top: 4px; display: flex; align-items: center; font-size: 14px; line-height: 20px; color: var(--gray-500); }
+  .rcard-addr .bullet { color: var(--gray-300); margin: 0 8px; }
+  .rcard-addr .nowrap { white-space: nowrap; }
+  .pin-icon { width: 16px; height: 16px; color: var(--gray-400); margin-right: 4px; flex-shrink: 0; display: none; }
+  @media (min-width: 640px) { .pin-icon { display: inline; } }
+  .rcard-amount { margin-left: 16px; text-align: right; }
+  .rcard-amount span { font-size: 20px; line-height: 28px; font-weight: 700; color: var(--grey-700); }
+  .rcard.top .rcard-amount span { color: var(--green-600); }
+  .rcard-amount p { margin: 0; font-size: 12px; line-height: 16px; color: var(--gray-500); }
+  .rcard-provider { margin-top: 16px; display: flex; align-items: center; }
+  .rcard-provider .who { margin-left: 12px; }
+  .rcard-provider h4 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; color: var(--gray-900); }
+  .rcard-provider p { margin: 0; font-size: 14px; line-height: 20px; color: var(--gray-500); }
+  .doctor { position: relative; display: flex; align-items: center; width: 64px; height: 64px; flex-shrink: 0; }
+  @media (min-width: 1024px) { .doctor { width: 75px; height: 75px; } }
+  .rcard-chips { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip-top { padding: 2px 10px; border-radius: 999px; font-size: 12px; line-height: 16px; font-weight: 500; margin-bottom: 8px; text-transform: uppercase; display: inline-flex; align-items: center; background: var(--green-50); color: var(--green-600); transition: background .15s, color .15s; }
+  .rcard:hover .chip-top { background: var(--green-700); color: #fff; }
+  .rcard-foot { background: var(--gray-50); padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; border-top: 1px solid var(--gray-200); }
+  .rcard-foot .guarantee { display: flex; align-items: center; font-size: 14px; line-height: 20px; color: var(--gray-500); }
+  .rcard-foot .guarantee svg { width: 16px; height: 16px; color: var(--gray-400); margin-right: 4px; }
+  .rcard .btn { height: 40px; padding: 8px 16px; font-size: 14px; }
+  .disclaimer { margin: 0; font-size: 12px; line-height: 16px; color: var(--gray-300); font-style: italic; padding: 12px 16px; border-top: 1px solid var(--gray-200); }
+
+  /* Dialog: components/ui/dialog + LockInCopayModal */
+  body.modal-open { overflow: hidden; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .overlay { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.8); animation: fade-in .2s; }
+  .dialog { position: fixed; left: 50%; top: 50%; z-index: 2001; transform: translate(-50%, -50%); display: grid; gap: 16px; width: 100%; max-width: min(calc(100vw - 32px), 500px); max-height: calc(100vh - 32px); overflow: auto; border-radius: 8px; border: 1px solid var(--gray-200); background: #fff; padding: 0 20px; box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1); animation: zoom-in .2s; }
+  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes zoom-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.95); } }
+  .lock-v2 { position: relative; margin: 0 -20px; }
+  .lock-close { position: absolute; right: 12px; top: 12px; z-index: 10; border-radius: 999px; padding: 4px; color: var(--gray-500); transition: background .15s, color .15s; }
+  .lock-close:hover { background: rgba(229,231,235,.7); color: var(--gray-900); }
+  .lock-close .icon, .dialog-head .x .icon { width: 20px; height: 20px; }
+  .lock-head { background: var(--blue-50); padding: 16px 24px; border-bottom: 1px solid var(--gray-200); }
+  .lock-head > div { width: 90%; }
+  .lock-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; color: var(--gray-900); }
+  .lock-head p { margin: 4px 0 0; font-size: 14px; line-height: 20px; color: var(--gray-500); }
+  .lock-provider { padding: 16px 24px; border-bottom: 1px solid var(--gray-100); }
+  .lock-provider h3 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; color: var(--gray-900); }
+  .lock-addr { display: flex; align-items: center; gap: 8px; }
+  .lock-addr .pin-icon { margin-right: 4px; }
+  .lock-addr p { margin: 4px 0 0; font-size: 14px; line-height: 20px; color: var(--gray-600); }
+  .lock-amount { margin-left: 16px; text-align: right; font-size: 24px; line-height: 32px; font-weight: 700; color: var(--grey-700); }
+  .lock-amount.top { color: var(--green-600); }
+  .lock-phone { margin-top: 16px; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--primary); }
+  .lock-phone .icon { width: 14px; height: 14px; color: var(--blue-600); }
+  .lock-phone a { color: var(--primary); text-decoration: none; }
+  .lock-v2 > .disclaimer { margin-top: 2px; border-top: 0; border-bottom: 1px solid var(--gray-200); }
+  .acc-item { padding: 0 16px; }
+  .acc-item.bordered { border-bottom: 1px solid var(--gray-100); }
+  .acc-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 16px 0; font-weight: 500; }
+  .acc-trigger:hover .label { text-decoration: underline; }
+  .acc-trigger .label { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 14px; text-align: left; }
+  .acc-trigger .label .icon { width: 20px; height: 20px; }
+  .acc-trigger > .icon { width: 16px; height: 16px; transition: transform .2s; }
+  .acc-trigger[aria-expanded="true"] > .icon { transform: rotate(180deg); }
+  .acc-content { padding-bottom: 16px; font-size: 14px; }
+  .acc-copay { display: flex; flex-direction: column; gap: 12px; background: var(--grey-50); padding: 16px; border-radius: 4px; color: var(--grey-900); }
+  .acc-copay p, .acc-copay div, .precert p { margin: 0; font-size: 12px; line-height: 16px; }
+  @media (min-width: 1024px) { .acc-copay p, .acc-copay div, .precert p { font-size: 14px; line-height: 20px; } }
+  .acc-precert { background: var(--red-50); padding: 16px; border-radius: 4px; margin-bottom: 8px; }
+  .precert { display: flex; flex-direction: column; gap: 16px; color: var(--grey-700); }
+  .precert .title { color: var(--grey-900); font-size: 14px; font-weight: 500; }
+  .lock-foot { padding: 0 24px; background: var(--gray-50); border-top: 1px solid var(--gray-200); }
+  .lock-foot > div { position: sticky; bottom: 0; background: linear-gradient(180deg, transparent 0, #fff 20px); padding: 24px 0 16px; }
+  .btn-block { width: 100%; border-radius: 4px; position: relative; }
+  .btn .invisible { visibility: hidden; }
+  .btn .spin { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; padding-top: 24px; }
+  .dialog-head .x { margin-top: -16px; border-radius: 4px; }
+  .dialog-head h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: -.025em; }
+  @media (min-width: 1024px) { .dialog-head h2 { font-size: 18px; } }
+  .lock-badge { position: relative; width: max-content; }
+  .lock-badge .icon { width: 24px; height: 24px; display: block; }
+  .lock-badge .check { position: absolute; width: 8px; height: 8px; left: 50%; top: 13px; transform: translateX(-50%); stroke-width: 6; }
+  .success { display: flex; flex-direction: column; gap: 32px; padding-bottom: 20px; font-size: 14px; }
+  @media (min-width: 1024px) { .success { font-size: 16px; } }
+  .success > p { margin: 0; }
+  .success > p a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--grey-900); }
+  .loc-card { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--grey-50); border-radius: 8px; padding: 20px 16px 16px; }
+  .loc-card .row { display: flex; justify-content: space-between; gap: 16px; }
+  .loc-card .sob { color: var(--grey-900); text-wrap: balance; }
+  .loc-card .amt { font-weight: 600; color: var(--grey-700); }
+  .loc-card .addr2 { display: grid; grid-template-columns: 1fr auto; gap: 8px; color: var(--grey-700); }
+  .loc-card .addr2 .mi { align-self: end; }
+  .loc-card .phone { margin-top: 16px; display: flex; align-items: center; gap: 8px; color: var(--grey-700); }
+  .loc-card .phone .icon { width: 14px; height: 14px; }
+  .loc-card .phone a { color: var(--primary); text-decoration: none; }
+  .loc-card .doc { display: flex; gap: 8px; align-items: center; }
+  .loc-card .disclaimer { margin-top: 16px; padding: 12px 0 0; }
+  .success-actions { display: grid; gap: 12px; }
+  @media (min-width: 640px) { .success-actions { display: flex; flex-wrap: wrap; } }
+  .success-actions .btn { border-radius: 4px; }
+  .btn-outline-input { background: #fff; color: var(--grey-900); border: 1px solid var(--input); }
+  .btn-outline-input:hover { background: var(--accent); }
+  .end { padding-top: 16px; text-align: center; color: var(--muted); }
+  .end-capped { margin-top: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+  .end-capped p { margin: 0; }
+  .back-link { margin-top: 16px; display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--blue-700); }
+  .back-link:hover { text-decoration: underline; }
+  .cap-note { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--grey-600); }
+  .cap-note .icon { width: 14px; height: 14px; color: var(--grey-400); }
+
+  /* Steerage card: shown in the list when a search hits the result limit */
+  .steer { position: relative; z-index: 5; padding: 12px 0; }
+  .steer-card { position: relative; border-radius: 8px; background: var(--primary); color: #fff; padding: 24px; box-shadow: 0 1px 3px 0 rgba(0,0,0,.1), 0 1px 2px -1px rgba(0,0,0,.1); animation: steer-in .35s ease-out; }
+  @keyframes steer-in { from { opacity: 0; transform: translateY(6px); } }
+  .steer-head { display: flex; align-items: flex-start; gap: 14px; }
+  .steer-icon { width: 44px; height: 44px; flex-shrink: 0; border-radius: 999px; background: rgba(255,255,255,.1); display: grid; place-items: center; color: #fff; }
+  .steer-icon .icon { width: 22px; height: 22px; }
+  .steer-card h3 { margin: 0; font-family: var(--font-poppins); font-size: 20px; line-height: 28px; font-weight: 500; color: #fff; }
+  .steer-card .lede { margin: 6px 0 0; font-size: 15px; line-height: 22px; color: rgba(255,255,255,.8); }
+  .steer-form { position: relative; margin-top: 18px; display: flex; gap: 8px; color: var(--grey-900); }
+  .steer-input { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 44px; border: 0; border-radius: 6px; background: #fff; padding: 0 12px; }
+  .steer-input:focus-within { box-shadow: 0 0 0 2px var(--purple-200); }
+  .steer-form .btn { height: 44px; padding: 0 18px; background: #fff; color: var(--primary); font-weight: 500; }
+  .steer-form .btn:hover { background: var(--grey-100); }
+  .steer-loading { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 14px; color: var(--muted); }
+  .steer-loading .icon { animation: spin 1s linear infinite; }
+  .steer-input .icon { opacity: .5; }
+  .steer-input input { flex: 1; min-width: 0; border: 0; outline: none; font: inherit; font-size: 15px; background: transparent; }
+  .steer-input input::placeholder { color: var(--muted); }
+  .steer-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; max-height: 320px; overflow-y: auto; background: #fff; border: 1px solid var(--grey-100); border-radius: 6px; box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1); padding: 4px 0; animation: pop-in .12s ease-out; }
+  .steer-menu .option .t2 { white-space: normal; }
+  .steer-menu .option[aria-selected="true"] { background: var(--grey-50); }
+  .steer-menu .mi { margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  @media (max-width: 639px) { .steer-card { padding: 18px; } .steer-form { flex-direction: column; } .steer-input { flex: none; } }
+
+  /* Map pins (MapMarker look) */
+  .pin-wrap { background: none; border: 0; }
+  .pin { transform: translate(-50%, -50%); min-width: 40px; max-height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 999px; border: 4px solid var(--purple-200); background: #fff; padding: 10px; font-weight: 700; font-size: 14px; color: var(--grey-900); white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,.15); transition: background .15s, color .15s; }
+  .pin:hover, .pin.active { background: var(--purple-500); color: #fff; }
+  .leaflet-container { font-family: var(--font-inter); }
+
+  /* Pin popover: MapMarker + ProviderSelectList */
+  .pin-popup .leaflet-popup-content-wrapper { border-radius: 8px; padding: 16px; box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1); border: 1px solid var(--grey-100); }
+  .pin-popup .leaflet-popup-content { margin: 0; width: auto !important; font-size: 14px; line-height: 20px; color: var(--grey-900); }
+  .pin-popup .leaflet-popup-content p { margin: 0; }
+  .pp { width: min(408px, calc(100vw - 96px)); max-height: 60vh; display: flex; flex-direction: column; overflow: hidden; }
+  .pp-head { flex-shrink: 0; padding: 0 4px 12px; }
+  .pin-popup .pp-over { font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: var(--grey-500); }
+  .pin-popup .pp-loc { padding-top: 8px; font-family: var(--font-poppins); font-size: 18px; line-height: 26px; font-weight: 500; }
+  .pp-addr { display: flex; align-items: center; gap: 4px; padding-top: 4px; font-size: 14px; color: var(--grey-700); }
+  .pp-addr .pin-icon { display: inline; color: var(--grey-500); margin: 0; }
+  .pin-popup .pp-sub { padding-top: 4px; font-size: 14px; color: var(--grey-700); }
+  .pp-list { list-style: none; margin: 0; padding: 4px; min-height: 0; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .pp-row { width: 100%; display: flex; align-items: center; gap: 16px; border: 1px solid var(--grey-50); border-radius: 12px; padding: 16px; text-align: left; transition: background .15s, border-color .15s; }
+  button.pp-row:hover { background: #f8f8f9; }
+  .pp-row.selected, button.pp-row.selected:hover { border-color: var(--purple-500); background: var(--purple-50); }
+  .pp-avatar { width: 44px; height: 44px; flex-shrink: 0; border-radius: 999px; background: var(--grey-900); color: #fff; display: grid; place-items: center; font-size: 14px; font-weight: 500; }
+  .pp-who { min-width: 0; flex: 1; }
+  .pp-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 24px; font-weight: 500; }
+  .pp-spec { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--grey-500); }
+  .pp-cost { flex-shrink: 0; text-align: right; }
+  .pp-mi { display: block; font-size: 14px; color: var(--grey-700); }
+  .pp-amt { display: block; font-size: 16px; line-height: 24px; font-weight: 700; }
+  .pp-radio { width: 24px; height: 24px; flex-shrink: 0; border-radius: 999px; border: 1px solid var(--grey-200); display: grid; place-items: center; }
+  .pp-row.selected .pp-radio { border-color: var(--purple-500); background: var(--purple-500); color: #fff; }
+  .pp-radio .icon { stroke-width: 3; }
+  .pp-foot { flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--grey-50); padding: 0 4px 4px; }
+  .pp-summary { padding: 8px; }
+  .pp-selname { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
+  .pp-guarantee { display: block; font-size: 14px; color: var(--grey-500); }
+  .pin-popup .btn { color: #fff; }
+  /* Closer to the muted Google Maps style the app uses. */
+  .leaflet-tile-pane { filter: grayscale(.85) brightness(1.06) contrast(.92); }
+  .results-map { isolation: isolate; z-index: 0; }
+</style>
+</head>
+<body>
+<div class="page-top">
+  <div class="proto-bar" role="region" aria-label="Prototype controls">
+    <span class="proto-note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>Prototype · mock data</span>
+    <span class="proto-divider" aria-hidden="true"></span>
+    <span class="variant-label" id="variant-label">Banner mode:</span>
+    <div class="variant-toggle" role="radiogroup" aria-labelledby="variant-label">
+      <button type="button" role="radio" data-variant="inline" aria-checked="true">In list</button>
+      <button type="button" role="radio" data-variant="slide" aria-checked="false">Slide-down</button>
+    </div>
+  </div>
+  <header class="header">
+    <button class="logo" type="button" data-nav="home" aria-label="Home">
+      <img src="assets/acme-health.svg" alt="Acme Health" />
+      <span>Powered by Helm.</span>
+    </button>
+    <div class="spacer"></div>
+    <div class="user"><span class="name">John Smith</span><span class="avatar">JS</span></div>
+  </header>
+</div>
+
+<main id="search-view">
+  <section class="hero">
+    <div class="hero-inner">
+      <h1>Know before you go:<br /><span class="hl">lock in your exact copay</span><br />ahead of time.</h1>
+      <form class="search-form" id="search-form" autocomplete="off">
+        <div class="field service" id="service-field">
+          <button type="button" class="trigger" id="service-trigger" role="combobox" aria-expanded="false" aria-controls="service-popover"></button>
+          <div class="popover" id="service-popover" hidden>
+            <div class="search-row">
+              <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <textarea id="query" rows="1" role="combobox" aria-autocomplete="list" aria-controls="viewport" placeholder="What care are you looking for?"></textarea>
+              <button type="button" class="clear" id="clear" aria-label="Clear search" hidden>
+                <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+            <div class="viewport" id="viewport" role="listbox"><div class="track" id="track"></div></div>
+          </div>
+          <p class="helper">Search by keyword, or describe what you need in your own words.</p>
+        </div>
+        <div class="field" id="zip-field">
+          <button type="button" class="trigger zip-trigger" id="zip-trigger" aria-expanded="false" aria-label="Zip Code"></button>
+          <div class="popover" id="zip-popover" hidden></div>
+        </div>
+        <button type="submit" class="btn" id="find-care" disabled>Find care</button>
+      </form>
+    </div>
+  </section>
+  <section class="popular">
+    <h6 class="typo-heading-6">Popular searched specialties</h6>
+    <div class="popular-grid" id="popular"></div>
+  </section>
+</main>
+
+<main id="results-view" class="results" hidden>
+  <div class="results-list" id="results-list"></div>
+  <div class="results-map"><div id="map"></div></div>
+</main>
+
+<div id="lock-modal" hidden>
+  <div class="overlay"></div>
+  <div class="dialog" id="lock-dialog" role="dialog" aria-modal="true" aria-labelledby="lock-title"></div>
+</div>
+
+<script>
+/* ------------------------------------------------------------------ icons */
+const ICONS = {
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevronsUpDown: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  triangleAlert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  loaderCircle: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  userSearch: '<circle cx="10" cy="7" r="4"/><path d="M10.3 15H7a4 4 0 0 0-4 4v2"/><circle cx="17" cy="17" r="3"/><path d="m21 21-1.9-1.9"/>',
+  arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+}
+const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
+const esc = (value) =>
+  String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const countLabel = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/* ------------------------------------------------------- reference data */
+// Knee Pain mirrors its VisitReasonSpecialtySobLineItem rows. The other visit
+// reasons are plausible stand-ins so every row can be drilled into.
+// `acuity` orders care from least to most acute in the visit reason panel.
+const SOB = {
+  retailClinic: { id: 'sob-retail-clinic', name: 'Walk-In Retail/Convenience Clinic', kind: 'retailClinic', acuity: 1 },
+  primaryCare: { id: 'sob-primary-care', name: 'Primary Care Visit (office, home, virtual, phone)', kind: 'primaryCare', acuity: 2 },
+  mentalHealth: { id: 'sob-mental-health', name: 'Mental Health Visit', kind: 'mentalHealth', acuity: 3 },
+  specialtyCare: { id: 'sob-specialty-care', name: 'Specialty Care Visit (office, home, virtual, phone)', kind: 'specialist', acuity: 4 },
+  urgentCare: { id: 'sob-urgent-care', name: 'Urgent Care Visit', kind: 'urgentCare', acuity: 5 },
+  emergencyRoom: { id: 'sob-emergency-room', name: 'Emergency Room (per visit)', kind: 'emergency', acuity: 6 },
+  chiropractic: { id: 'sob-chiropractic', name: 'Chiropractic Care/Spinal Manipulations', kind: 'chiropractic', acuity: 7 },
+  physicalTherapy: { id: 'sob-physical-therapy', name: 'Physical Therapy', kind: 'physicalTherapy', acuity: 8 },
+  advancedImaging: { id: 'sob-advanced-imaging', name: 'Advanced Imaging (MRI/MRA, CT Scans, PET Scans, Nuclear Medicine)', kind: 'imaging', acuity: 9 },
+  outpatientSurgery: { id: 'sob-outpatient-surgery', name: 'Outpatient Surgery (facility)', kind: 'outpatientSurgery', acuity: 10 },
+  inpatientStay: { id: 'sob-inpatient-stay', name: 'Inpatient Hospital Stay', kind: 'inpatient', acuity: 11 },
+}
+const COPAY_BY_KIND = {
+  specialist: 50, primaryCare: 25, mentalHealth: 25, physicalTherapy: 35, chiropractic: 30, retailClinic: 20,
+  urgentCare: 75, emergency: 200, imaging: 150, outpatientSurgery: 250, inpatient: 500,
+}
+const LOCATION_ONLY_KINDS = ['retailClinic', 'urgentCare', 'emergency', 'imaging', 'outpatientSurgery', 'inpatient']
+const PRIOR_AUTH_KINDS = ['imaging', 'outpatientSurgery', 'inpatient']
+const COPAY_EXPIRY_DAYS = 30
+
+const spec = (name) => ({ id: `spec-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name })
+const S = {
+  chiropractic: spec('Chiropractic'),
+  convenienceCare: spec('Convenience Care Clinic'),
+  orthoGeneral: spec('Orthopedic Surgery - General'),
+  orthoHipKnee: spec('Orthopedic Surgery - Hip & Knee'),
+  orthoPediatric: spec('Orthopedic Surgery - Pediatric'),
+  orthoSpine: spec('Orthopedic Surgery - Spine'),
+  osteopathic: spec('Osteopathic Manipulative Medicine'),
+  outpatientRehab: spec('Outpatient Rehabilitation Facility'),
+  painManagement: spec('Pain Management'),
+  pediatrics: spec('Pediatrics'),
+  physiatry: spec('Physiatry'),
+  physiatryPediatric: spec('Physiatry - Pediatric'),
+  physicalTherapy: spec('Physical Therapy'),
+  physicalTherapyPediatric: spec('Physical Therapy - Pediatric'),
+  primaryCare: spec('Primary Care (Family Medicine/Internal Medicine)'),
+  rheumatology: spec('Rheumatology'),
+  rheumatologyPediatric: spec('Rheumatology - Pediatric'),
+  sportsMedicine: spec('Sports Medicine'),
+  sportsMedicinePediatric: spec('Sports Medicine - Pediatric'),
+  urgentCare: spec('Urgent Care'),
+  radiology: spec('Diagnostic Radiology'),
+  ambulatorySurgery: spec('Ambulatory Surgery Center'),
+  acuteCareHospital: spec('Acute Care Hospital'),
+  otolaryngology: spec('Otolaryngology (ENT)'),
+  neurosurgery: spec('Neurological Surgery'),
+  obgyn: spec('Obstetrics & Gynecology (OB-GYN)'),
+  obstetrics: spec('Obstetrics (no GYN)'),
+  perinatology: spec('Perinatology'),
+  emergencyMedicine: spec('Emergency Medicine'),
+  freestandingER: spec('Freestanding Emergency Room'),
+  hospital: spec('Hospital'),
+  cardiology: spec('Cardiology'),
+  dermatology: spec('Dermatology'),
+  endocrinology: spec('Endocrinology'),
+  gastroenterology: spec('Gastroenterology'),
+  generalSurgery: spec('General Surgery'),
+  mentalHealthTherapy: spec('Mental Health Therapy'),
+  ophthalmology: spec('Ophthalmology'),
+  radiologyGeneral: spec('Radiology'),
+  urology: spec('Urology'),
+}
+const rows = (sobLineItem, specialties) => specialties.map((specialty) => ({ specialty, sobLineItem }))
+
+const VISIT_REASONS = [
+  {
+    id: 'vr-knee-pain', name: 'Knee Pain', terms: ['knee', 'pain', 'joint'],
+    combos: [
+      ...rows(SOB.chiropractic, [S.chiropractic]),
+      ...rows(SOB.retailClinic, [S.convenienceCare]),
+      ...rows(SOB.specialtyCare, [S.orthoGeneral, S.orthoHipKnee, S.orthoPediatric, S.osteopathic]),
+      ...rows(SOB.physicalTherapy, [S.outpatientRehab]),
+      ...rows(SOB.specialtyCare, [S.painManagement]),
+      ...rows(SOB.primaryCare, [S.pediatrics]),
+      ...rows(SOB.specialtyCare, [S.physiatry, S.physiatryPediatric]),
+      ...rows(SOB.physicalTherapy, [S.physicalTherapy, S.physicalTherapyPediatric]),
+      ...rows(SOB.primaryCare, [S.primaryCare]),
+      ...rows(SOB.specialtyCare, [S.rheumatology, S.rheumatologyPediatric, S.sportsMedicine, S.sportsMedicinePediatric]),
+      ...rows(SOB.urgentCare, [S.urgentCare]),
+    ],
+  },
+  {
+    id: 'vr-knee-injury', name: 'Knee Injury', terms: ['knee', 'injury', 'sprain'],
+    combos: [
+      ...rows(SOB.urgentCare, [S.urgentCare]),
+      ...rows(SOB.specialtyCare, [S.orthoGeneral, S.orthoHipKnee, S.sportsMedicine]),
+      ...rows(SOB.physicalTherapy, [S.physicalTherapy]),
+      ...rows(SOB.primaryCare, [S.primaryCare]),
+    ],
+  },
+  {
+    id: 'vr-knee-arthroscopy', name: 'Knee Arthroscopy and Repair', terms: ['knee', 'arthroscopy', 'scope', 'surgery'],
+    combos: [...rows(SOB.specialtyCare, [S.orthoHipKnee, S.sportsMedicine]), ...rows(SOB.outpatientSurgery, [S.ambulatorySurgery])],
+  },
+  {
+    id: 'vr-ortho-visit-hip-knee', name: 'Orthopedic Visit - Hip & Knee', terms: ['knee', 'hip', 'orthopedic', 'ortho'],
+    combos: rows(SOB.specialtyCare, [S.orthoHipKnee, S.orthoGeneral]),
+  },
+  {
+    id: 'vr-knee-replacement', name: 'Knee Replacement and Revision', terms: ['knee', 'replacement', 'surgery'],
+    combos: [
+      ...rows(SOB.specialtyCare, [S.orthoHipKnee]),
+      ...rows(SOB.inpatientStay, [S.acuteCareHospital]),
+      ...rows(SOB.physicalTherapy, [S.physicalTherapy, S.outpatientRehab]),
+    ],
+  },
+  {
+    id: 'vr-meniscus-tear', name: 'Meniscus Tear', terms: ['knee', 'meniscus', 'tear'],
+    combos: [
+      ...rows(SOB.specialtyCare, [S.orthoHipKnee, S.sportsMedicine]),
+      ...rows(SOB.advancedImaging, [S.radiology]),
+      ...rows(SOB.physicalTherapy, [S.physicalTherapy]),
+    ],
+  },
+  {
+    id: 'vr-acl-injury', name: 'ACL Injury', terms: ['knee', 'acl', 'ligament', 'injury'],
+    combos: [
+      ...rows(SOB.specialtyCare, [S.orthoHipKnee, S.sportsMedicine, S.sportsMedicinePediatric]),
+      ...rows(SOB.advancedImaging, [S.radiology]),
+      ...rows(SOB.physicalTherapy, [S.physicalTherapy]),
+    ],
+  },
+  {
+    id: 'vr-high-risk-pregnancy', name: 'High-Risk Pregnancy', terms: ['pregnancy', 'pregnant', 'high', 'risk', 'prenatal', 'maternal'],
+    combos: [
+      ...rows(SOB.emergencyRoom, [S.acuteCareHospital, S.emergencyMedicine, S.freestandingER, S.hospital]),
+      ...rows(SOB.primaryCare, [S.primaryCare]),
+      ...rows(SOB.specialtyCare, [S.obgyn, S.obstetrics, S.perinatology]),
+      ...rows(SOB.urgentCare, [S.urgentCare]),
+    ],
+  },
+  {
+    id: 'vr-back-pain', name: 'Back Pain', terms: ['back', 'pain', 'spine'],
+    combos: [
+      ...rows(SOB.chiropractic, [S.chiropractic]),
+      ...rows(SOB.primaryCare, [S.primaryCare]),
+      ...rows(SOB.physicalTherapy, [S.physicalTherapy, S.outpatientRehab]),
+      ...rows(SOB.specialtyCare, [S.orthoSpine, S.painManagement, S.physiatry, S.neurosurgery]),
+      ...rows(SOB.urgentCare, [S.urgentCare]),
+    ],
+  },
+  {
+    id: 'vr-sore-throat', name: 'Sore Throat', terms: ['sore', 'throat', 'strep'],
+    combos: [
+      ...rows(SOB.primaryCare, [S.primaryCare, S.pediatrics]),
+      ...rows(SOB.retailClinic, [S.convenienceCare]),
+      ...rows(SOB.urgentCare, [S.urgentCare]),
+      ...rows(SOB.specialtyCare, [S.otolaryngology]),
+    ],
+  },
+]
+
+// Specialty rows: the lineItemResult variant of the typeahead response.
+const LINE_ITEMS = [
+  { id: 'li-ortho-hip-knee', sobLineItem: SOB.specialtyCare, specialties: [S.orthoHipKnee], terms: ['knee', 'hip', 'pain', 'orthopedic', 'ortho', 'joint'] },
+  { id: 'li-physical-therapy', sobLineItem: SOB.physicalTherapy, specialties: [S.physicalTherapy], terms: ['physical', 'therapy', 'pt', 'rehab'] },
+  { id: 'li-chiropractic', sobLineItem: SOB.chiropractic, specialties: [S.chiropractic], terms: ['chiropractic', 'chiropractor', 'spine', 'back'] },
+  { id: 'li-urgent-care', sobLineItem: SOB.urgentCare, specialties: [S.urgentCare], terms: ['urgent', 'care', 'walk'] },
+  { id: 'li-primary-care', sobLineItem: SOB.primaryCare, specialties: [S.primaryCare], terms: ['primary', 'care', 'doctor', 'family', 'internal'] },
+]
+
+const comboId = (visitReason, { specialty, sobLineItem }) => `${visitReason.id}:${specialty.id}:${sobLineItem.id}`
+
+/** A visit reason's specialty / SOB line item rows, least acute care first. */
+function sortedCombos(visitReason) {
+  return [...visitReason.combos].sort(
+    (a, b) => a.sobLineItem.acuity - b.sobLineItem.acuity || a.specialty.name.localeCompare(b.specialty.name),
+  )
+}
+
+/* ---------------------------------------------------- mock typeahead API */
+const words = (value) => value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+const CANDIDATES = [
+  ...VISIT_REASONS.map((visitReason) => ({
+    result: { variant: 'visitReasonResult', id: visitReason.id, visitReason },
+    words: [...words(visitReason.name), ...visitReason.terms],
+  })),
+  ...LINE_ITEMS.map((entry) => ({
+    result: { variant: 'lineItemResult', id: entry.id, entry },
+    words: [...entry.specialties.flatMap((s) => words(s.name)), ...entry.terms],
+  })),
+].map((candidate, index) => ({
+  ...candidate,
+  // The specialty row sits under the best visit reason, as in the real typeahead.
+  order: candidate.result.id === 'li-ortho-hip-knee' ? 0.5 : index,
+}))
+
+function mockSearch(query) {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      const tokens = words(query)
+      const ranked = CANDIDATES.map((c) => ({ ...c, score: tokens.filter((t) => c.words.some((w) => w.startsWith(t))).length }))
+        .filter((c) => c.score > 0)
+        .sort((a, b) => b.score - a.score || a.order - b.order)
+      const care = ranked.slice(0, 10).map((c) => c.result)
+      // Provider rows follow care rows, and only match on the provider's name.
+      const nameTokens = tokens.filter((t) => !HONORIFICS.includes(t))
+      const providers = PRIMARY_CARE_DIRECTORY.filter((p) => {
+        const nameWords = words(p.name)
+        return nameTokens.length > 0 && nameTokens.every((t) => nameWords.some((w) => w.startsWith(t)))
+      })
+        .slice(0, Math.max(3, 10 - care.length))
+        .map((provider) => ({ variant: 'providerResult', id: provider.id, provider }))
+      resolve([...care, ...providers])
+    }, 450)
+  })
+}
+
+/* -------------------------------------------------------- mock copay API */
+const MEMBER_LOCATIONS = [
+  { zip: '10001', label: 'New York, NY 10001, USA', lat: 40.7506, lng: -73.9972 },
+  { zip: '10024', label: 'New York, NY 10024, USA', lat: 40.7870, lng: -73.9754 },
+  { zip: '11201', label: 'Brooklyn, NY 11201, USA', lat: 40.6943, lng: -73.9903 },
+]
+const LOCATIONS = [
+  ['loc-1', 'Hudson Orthopedics & Sports Medicine', '305 W 23rd St', 'New York', '10011', 40.7457, -73.9990, ['specialist']],
+  ['loc-2', 'Chelsea Family Medicine', '224 W 19th St', 'New York', '10011', 40.7420, -73.9975, ['primaryCare']],
+  ['loc-3', 'Flatiron Physical Therapy', '41 W 21st St', 'New York', '10010', 40.7412, -73.9926, ['physicalTherapy']],
+  ['loc-4', 'Midtown Spine & Chiropractic', '150 W 36th St', 'New York', '10018', 40.7517, -73.9895, ['chiropractic']],
+  ['loc-5', 'QuickCare Clinic - Herald Square', '1328 Broadway', 'New York', '10001', 40.7505, -73.9876, ['retailClinic']],
+  ['loc-6', 'Gramercy Urgent Care', '281 3rd Ave', 'New York', '10010', 40.7385, -73.9831, ['urgentCare']],
+  ['loc-7', 'Manhattan Bone & Joint Center', '535 E 70th St', 'New York', '10021', 40.7651, -73.9545, ['specialist', 'imaging']],
+  ['loc-8', 'Upper West Side Rehabilitation', '2109 Broadway', 'New York', '10023', 40.7802, -73.9810, ['physicalTherapy']],
+  ['loc-9', 'Murray Hill Internal Medicine Associates', '36 E 36th St', 'New York', '10016', 40.7491, -73.9817, ['primaryCare', 'specialist']],
+  ['loc-10', "Hell's Kitchen Urgent Care", '620 9th Ave', 'New York', '10036', 40.7600, -73.9922, ['urgentCare', 'retailClinic']],
+  ['loc-11', 'Lower Manhattan Surgery Center', '75 Maiden Ln', 'New York', '10038', 40.7078, -74.0075, ['outpatientSurgery']],
+  ['loc-12', 'Metropolitan Regional Hospital', '462 1st Ave', 'New York', '10016', 40.7400, -73.9750, ['inpatient', 'imaging', 'outpatientSurgery', 'emergency']],
+  ['loc-13', 'Village Pediatrics & Family Care', '99 University Pl', 'New York', '10003', 40.7340, -73.9925, ['primaryCare', 'specialist']],
+  ['loc-14', 'SoHo Chiropractic & Wellness', '430 Broome St', 'New York', '10013', 40.7214, -73.9997, ['chiropractic']],
+  ['loc-16', 'Chelsea Behavioral Health', '150 W 26th St', 'New York', '10001', 40.7458, -73.9930, ['mentalHealth']],
+  ['loc-17', 'Union Square Counseling & Wellness', '33 W 17th St', 'New York', '10011', 40.7385, -73.9937, ['mentalHealth']],
+  ['loc-18', 'West Side Freestanding Emergency Center', '30 7th Ave', 'New York', '10011', 40.7376, -74.0003, ['emergency']],
+  ['loc-19', "Midtown Women's Health Associates", '110 E 59th St', 'New York', '10022', 40.7626, -73.9696, ['specialist'], ['obgyn', 'obstetrics', 'perinatology']],
+  ['loc-20', 'Metropolitan Maternal-Fetal Medicine', '470 1st Ave', 'New York', '10016', 40.7404, -73.9746, ['specialist'], ['perinatology', 'obstetrics', 'obgyn']],
+  ['loc-15', 'Tribeca Physical Therapy & Sports Rehab', '108 Hudson St', 'New York', '10013', 40.7193, -74.0083, ['physicalTherapy']],
+].map(([id, name, street, city, zip, lat, lng, kinds, focus = []]) => {
+  const line = String(1000000 + (hash(id) % 9000000))
+  const phone = `(212) ${line.slice(0, 3)}-${line.slice(3)}`
+  return { id, name, street, city, zip, lat, lng, kinds, phone, focus: focus.map((key) => S[key].id) }
+})
+
+const FIRST_NAMES = ['Sarah', 'Michael', 'Priya', 'David', 'Emily', 'James', 'Laura', 'Daniel', 'Megan', 'Andrew', 'Rachel', 'Kevin']
+const LAST_NAMES = ['Hartman', 'Okafor', 'Lindqvist', 'Ramirez', 'Schultz', 'Nguyen', 'Kowalski', 'Brennan', 'Patel', 'Becker', 'Morrison', 'Thao']
+const DEGREES = { specialist: 'MD', primaryCare: 'MD', mentalHealth: 'LPC', physicalTherapy: 'PT, DPT', chiropractic: 'DC' }
+
+/** Stable hash, so the same search always looks the same. */
+function hash(value) {
+  let h = 2166136261
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return Math.abs(h)
+}
+function miles(a, b) {
+  const toRad = (d) => (d * Math.PI) / 180
+  const dLat = toRad(b.lat - a.lat)
+  const dLng = toRad(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h))
+}
+
+/* --------------------------------------------- primary care directory */
+// The copay search returns at most this many results; a search that fills it
+// has more options than the member is shown.
+const COPAY_RESULT_LIMIT = 150
+// 1-based position of the steerage card in the list.
+const STEER_AT = Math.max(1, Number(new URLSearchParams(window.location.search).get('at')) || 15)
+
+function seeded(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+// Primary Care Visit copay by plan level.
+const PCP_COPAY_BY_LEVEL = [0, 15, 40, 60, 85, 255]
+
+// [neighborhood, city, zip, lat, lng, streets]
+const NEIGHBORHOODS = [
+  ['Chelsea', 'New York', '10011', 40.7465, -74.0014, ['W 23rd St', '8th Ave', 'W 19th St', '7th Ave']],
+  ['Midtown', 'New York', '10018', 40.7549, -73.9925, ['W 38th St', 'Broadway', '6th Ave', 'W 40th St']],
+  ['Murray Hill', 'New York', '10016', 40.7479, -73.9757, ['Lexington Ave', 'E 34th St', 'Park Ave', '3rd Ave']],
+  ['Gramercy', 'New York', '10010', 40.7390, -73.9826, ['E 23rd St', '2nd Ave', 'Park Ave S', 'E 20th St']],
+  ['Greenwich Village', 'New York', '10014', 40.7336, -74.0027, ['Hudson St', 'Bleecker St', 'W 11th St', 'Greenwich Ave']],
+  ['East Village', 'New York', '10009', 40.7265, -73.9815, ['Avenue A', 'E 10th St', '1st Ave', 'E 7th St']],
+  ['SoHo', 'New York', '10012', 40.7233, -73.9980, ['Spring St', 'Lafayette St', 'Prince St', 'Broadway']],
+  ['Tribeca', 'New York', '10013', 40.7163, -74.0086, ['Hudson St', 'Chambers St', 'West Broadway', 'Duane St']],
+  ['Financial District', 'New York', '10004', 40.7075, -74.0113, ['Broad St', 'Water St', 'Wall St', 'William St']],
+  ['Lower East Side', 'New York', '10002', 40.7150, -73.9843, ['Delancey St', 'Essex St', 'Grand St', 'Clinton St']],
+  ["Hell's Kitchen", 'New York', '10019', 40.7638, -73.9918, ['9th Ave', 'W 52nd St', '10th Ave', 'W 48th St']],
+  ['Upper East Side', 'New York', '10021', 40.7690, -73.9580, ['E 72nd St', 'York Ave', '1st Ave', 'E 79th St']],
+  ['Upper West Side', 'New York', '10024', 40.7870, -73.9754, ['Amsterdam Ave', 'Columbus Ave', 'W 86th St', 'Broadway']],
+  ['Harlem', 'New York', '10027', 40.8116, -73.9465, ['W 125th St', 'Lenox Ave', 'Frederick Douglass Blvd', 'W 116th St']],
+  ['Long Island City', 'Long Island City', '11101', 40.7447, -73.9485, ['Jackson Ave', 'Vernon Blvd', '44th Dr', 'Queens Blvd']],
+  ['Astoria', 'Astoria', '11102', 40.7720, -73.9301, ['Ditmars Blvd', '31st St', 'Steinway St', '30th Ave']],
+  ['Williamsburg', 'Brooklyn', '11211', 40.7128, -73.9534, ['Bedford Ave', 'Grand St', 'Metropolitan Ave', 'Driggs Ave']],
+  ['Downtown Brooklyn', 'Brooklyn', '11201', 40.6943, -73.9903, ['Court St', 'Montague St', 'Atlantic Ave', 'Livingston St']],
+]
+const PRACTICE_TYPES = ['Family Medicine', 'Internal Medicine', 'Primary Care', 'Family Health Center', 'Medical Group', 'Family Physicians', 'Internal Medicine Associates', 'Community Health']
+const PRACTICE_PREFIXES = ['', '', '', '', 'Metro ', 'Hudson ', 'Empire ', 'Parkside ', 'Riverside ', 'Liberty ']
+const DIR_FIRST = [
+  ['Sarah', 'female'], ['Michael', 'male'], ['Priya', 'female'], ['David', 'male'], ['Emily', 'female'], ['James', 'male'],
+  ['Laura', 'female'], ['Daniel', 'male'], ['Megan', 'female'], ['Andrew', 'male'], ['Rachel', 'female'], ['Kevin', 'male'],
+  ['Aisha', 'female'], ['Robert', 'male'], ['Hannah', 'female'], ['Thomas', 'male'], ['Grace', 'female'], ['Samuel', 'male'],
+  ['Olivia', 'female'], ['Mark', 'male'], ['Nadia', 'female'], ['Christopher', 'male'], ['Julia', 'female'], ['Brian', 'male'],
+  ['Mei', 'female'], ['Anthony', 'male'], ['Katherine', 'female'], ['Luis', 'male'], ['Elena', 'female'], ['Joseph', 'male'],
+]
+const DIR_LAST = [
+  'Hartman', 'Okafor', 'Lindqvist', 'Ramirez', 'Schultz', 'Nguyen', 'Kowalski', 'Brennan', 'Patel', 'Becker', 'Morrison', 'Thao',
+  'Anderson', 'Vang', 'Kaminski', 'Ostrowski', 'Reyes', 'Fischer', 'Johansson', 'Mbeki', 'Sullivan', 'Weber', 'Khan', 'Lopez',
+  'Novak', 'Gallagher', 'Chen', 'Dombrowski', 'Haas', 'Iyer', 'Jablonski', 'Krueger', 'Larsen', 'Meyer', 'Olson', 'Pham',
+]
+const PC_DEGREES = ['MD', 'MD', 'MD', 'DO', 'DO', 'NP', 'PA-C']
+
+/** About 400 primary care providers across ~95 practices, the same on every load. */
+const PRIMARY_CARE_DIRECTORY = (() => {
+  const rand = seeded(53045)
+  const pick = (list) => list[Math.floor(rand() * list.length)]
+  const usedNames = new Set()
+  const usedPractices = new Set()
+  const practices = []
+  const phoneFor = (id) => {
+    const line = String(1000000 + (hash(id) % 9000000))
+    return `(212) ${line.slice(0, 3)}-${line.slice(3)}`
+  }
+  while (practices.length < 95) {
+    const [hood, city, zip, lat, lng, streets] = pick(NEIGHBORHOODS)
+    const name = `${pick(PRACTICE_PREFIXES)}${hood} ${pick(PRACTICE_TYPES)}`
+    if (usedPractices.has(name)) continue
+    usedPractices.add(name)
+    const id = `pc-loc-${practices.length + 1}`
+    practices.push({
+      id, name, city, zip,
+      street: `${1 + Math.floor(rand() * 600)} ${pick(streets)}`,
+      lat: lat + (rand() - 0.5) * 0.014,
+      lng: lng + (rand() - 0.5) * 0.016,
+      kinds: ['primaryCare'],
+      phone: phoneFor(id),
+      focus: [],
+    })
+  }
+  // About a quarter of provider-locations price at level 0 ($0), the rest at level 1 ($15).
+  const at = (location, level) => ({ location, level })
+  const levelFor = () => (rand() < 0.25 ? 0 : 1)
+  const providers = []
+  for (const practice of practices) {
+    const count = 2 + Math.floor(rand() * 6)
+    for (let i = 0; i < count; i++) {
+      let first, gender, last
+      do {
+        ;[first, gender] = pick(DIR_FIRST)
+        last = pick(DIR_LAST)
+      } while (usedNames.has(`${first} ${last}`))
+      usedNames.add(`${first} ${last}`)
+      providers.push({
+        id: `pc-prov-${providers.length + 1}`,
+        name: `${first} ${last}`,
+        degrees: pick(PC_DEGREES),
+        gender,
+        sites: (rand() < 0.15 ? [practice, pick(practices)].filter((p, j, all) => all.indexOf(p) === j) : [practice])
+          .map((location) => at(location, levelFor())),
+      })
+    }
+  }
+  // The demo provider: three locations at three plan levels, all far enough out
+  // that none of them make the first 150 Primary Care results.
+  const judgeSite = (n, name, street, city, zip, lat, lng, level) =>
+    at({ id: `pc-loc-judge-${n}`, name, street, city, zip, lat, lng, kinds: ['primaryCare'], phone: phoneFor(`judge-${n}`), focus: [] }, level)
+  providers.push({
+    id: 'pc-prov-aaron-judge',
+    name: 'Aaron Judge',
+    degrees: 'MD',
+    gender: 'male',
+    sites: [
+      judgeSite(1, 'Grand Concourse Family Medicine', '890 Grand Concourse', 'Bronx', '10451', 40.8270, -73.9223, 1),
+      judgeSite(2, 'Harlem Community Health', '215 W 125th St', 'New York', '10027', 40.8097, -73.9488, 2),
+      judgeSite(3, 'West 72nd Street Medical Associates', '140 W 72nd St', 'New York', '10023', 40.7780, -73.9800, 3),
+    ],
+  })
+  // The placeholder's examples, priced above $0 and far enough out to miss the first 150 too.
+  providers.push({
+    id: 'pc-prov-stephen-strange',
+    name: 'Stephen Strange',
+    degrees: 'MD',
+    gender: 'male',
+    sites: [
+      judgeSite(4, 'Bleecker Street Internal Medicine', '177 Bleecker St', 'New York', '10012', 40.7290, -74.0005, 2),
+      judgeSite(5, 'Flushing Family Health', '136-20 Roosevelt Ave', 'Flushing', '11354', 40.7590, -73.8300, 1),
+    ],
+  })
+  providers.push({
+    id: 'pc-prov-dana-evans',
+    name: 'Dana Evans',
+    degrees: 'NP',
+    gender: 'female',
+    sites: [
+      judgeSite(6, 'Jackson Heights Community Health', '37-10 82nd St', 'Jackson Heights', '11372', 40.7490, -73.8840, 1),
+      judgeSite(7, 'Bay Ridge Primary Care', '7501 5th Ave', 'Brooklyn', '11209', 40.6290, -74.0230, 2),
+    ],
+  })
+  for (const p of providers) p.locations = p.sites.map((s) => s.location)
+  return providers
+})()
+
+/** copay-api's order for a leveled plan: level, then amount, then distance. */
+const byCost = (a, b) => (a.level ?? 0) - (b.level ?? 0) || a.amount - b.amount || a.distance - b.distance
+
+function providerCopay(provider, { location, level }, member, sobLineItem, specialty) {
+  const seed = hash(`${provider.id}|${location.id}`)
+  return {
+    id: `copay-${seed.toString(36)}`,
+    amount: PCP_COPAY_BY_LEVEL[level],
+    level,
+    location,
+    distance: miles(member, location),
+    sobLineItem,
+    specialty,
+    locationOnly: false,
+    priorAuthRequired: false,
+    provider: { id: provider.id, name: provider.name, degrees: provider.degrees, gender: provider.gender },
+  }
+}
+
+/** Every primary care copay near the member, in copay-api order, before the result limit. */
+function primaryCareCopays(member, providers = PRIMARY_CARE_DIRECTORY) {
+  return providers
+    .flatMap((p) => p.sites.map((site) => providerCopay(p, site, member, SOB.primaryCare, S.primaryCare)))
+    .sort(byCost)
+}
+
+// Titles and credentials a member may type around a name; they never narrow the match.
+const HONORIFICS = ['dr', 'doctor', 'md', 'np', 'dpt']
+
+/** Provider name typeahead: every word must start a word of the provider's name. */
+function searchProviders(query, member, limit = 8) {
+  const tokens = words(query).filter((t) => !HONORIFICS.includes(t))
+  if (!tokens.length) return []
+  return PRIMARY_CARE_DIRECTORY.map((provider) => {
+    const nameWords = words(provider.name)
+    if (!tokens.every((t) => nameWords.some((w) => w.startsWith(t)))) return null
+    const distance = Math.min(...provider.locations.map((l) => miles(member, l)))
+    return { provider, distance }
+  })
+    .filter(Boolean)
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, limit)
+}
+
+/** Prices each (specialty, SOB line item) row at up to two nearby locations. */
+function mockCopaySearch(selection, member) {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (selection.provider) {
+        const results = primaryCareCopays(member, [selection.provider])
+        results.forEach((r, i) => { r.topChoice = i === 0 })
+        return resolve({ results, capped: false })
+      }
+      if (selection.combos.some((c) => c.sobLineItem === SOB.primaryCare && c.specialty === S.primaryCare)) {
+        const all = primaryCareCopays(member)
+        const results = all.slice(0, COPAY_RESULT_LIMIT)
+        results.forEach((r, i) => { r.topChoice = i < 2 })
+        return resolve({ results, capped: all.length > COPAY_RESULT_LIMIT })
+      }
+      const results = new Map()
+      for (const { specialty, sobLineItem } of selection.combos) {
+        // A location with a focus only offers those specialties, and is preferred for them.
+        const offering = LOCATIONS.filter((l) => l.kinds.includes(sobLineItem.kind))
+        const focused = offering.filter((l) => l.focus.includes(specialty.id))
+        const candidates = focused.length ? focused : offering.filter((l) => l.focus.length === 0)
+        const offset = hash(specialty.id) % Math.max(candidates.length, 1)
+        const picked = [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(0, 3)
+        for (const location of picked) {
+          const key = `${specialty.id}|${sobLineItem.id}|${location.id}`
+          const seed = hash(key)
+          const locationOnly = LOCATION_ONLY_KINDS.includes(sobLineItem.kind)
+          results.set(key, {
+            id: `copay-${seed.toString(36)}`,
+            amount: COPAY_BY_KIND[sobLineItem.kind] + (seed % 3 === 0 ? 10 : 0),
+            location,
+            distance: miles(member, location),
+            sobLineItem,
+            specialty,
+            locationOnly,
+            priorAuthRequired: PRIOR_AUTH_KINDS.includes(sobLineItem.kind),
+            provider: locationOnly
+              ? null
+              : {
+                  name: `${FIRST_NAMES[seed % FIRST_NAMES.length]} ${LAST_NAMES[(seed >> 4) % LAST_NAMES.length]}`,
+                  degrees: DEGREES[sobLineItem.kind] ?? 'MD',
+                  // FIRST_NAMES alternates female, male.
+                  gender: seed % 2 === 0 ? 'female' : 'male',
+                },
+          })
+        }
+      }
+      const sorted = [...results.values()].sort(byCost)
+      sorted.forEach((r, i) => { r.topChoice = i < 2 })
+      resolve({ results: sorted, capped: false })
+    }, 900)
+  })
+}
+
+/* ------------------------------------------------------------ selections */
+function selectLineItem(entry) {
+  return {
+    id: entry.id,
+    title: entry.displayName ?? entry.specialties.map((s) => s.name).join(', '),
+    subtitle: entry.sobLineItem.name,
+    visitReason: null,
+    combos: rows(entry.sobLineItem, entry.specialties),
+  }
+}
+const providerLabel = (p) => `${p.name}, ${p.degrees}`
+/** `from` is the capped search the member was steered out of, for the way back. */
+function selectProvider(provider, from = null) {
+  return {
+    id: provider.id,
+    title: providerLabel(provider),
+    subtitle: SOB.primaryCare.name,
+    visitReason: null,
+    provider,
+    from,
+    combos: rows(SOB.primaryCare, [S.primaryCare]),
+  }
+}
+function selectCombo(visitReason, combo) {
+  return {
+    id: comboId(visitReason, combo),
+    title: combo.specialty.name,
+    subtitle: `${combo.sobLineItem.name} · for ${visitReason.name}`,
+    visitReason,
+    combos: [combo],
+  }
+}
+
+/* ----------------------------------------------------------------- state */
+const state = {
+  view: 'search',
+  selection: null,
+  location: MEMBER_LOCATIONS[0],
+  results: null,
+  capped: false,
+  activeLocationId: null,
+}
+const combo = {
+  open: false,
+  query: '',
+  results: [],
+  loading: false,
+  levels: [{ kind: 'results' }],
+  depth: 0,
+  requestId: 0,
+  debounce: null,
+}
+
+const $ = (id) => document.getElementById(id)
+/** Height of the sticky prototype bar plus page header. */
+const pageTopHeight = () => document.querySelector('.page-top').offsetHeight
+const els = {
+  searchView: $('search-view'), resultsView: $('results-view'), form: $('search-form'),
+  field: $('service-field'), trigger: $('service-trigger'), popover: $('service-popover'),
+  query: $('query'), clear: $('clear'), viewport: $('viewport'), track: $('track'),
+  zipField: $('zip-field'), zipTrigger: $('zip-trigger'), zipPopover: $('zip-popover'),
+  findCare: $('find-care'), resultsList: $('results-list'),
+}
+
+/* --------------------------------------------------------- combobox view */
+function renderTrigger() {
+  const s = state.selection
+  els.trigger.innerHTML = `
+    <div class="row">
+      <span class="lead ${s ? '' : 'placeholder'}">${esc(s ? s.title : 'What care are you looking for?')}</span>
+      ${icon('chevronsUpDown')}
+    </div>
+    ${s?.subtitle ? `<hr /><span class="trail">${esc(s.subtitle)}</span>` : ''}`
+  els.findCare.disabled = !(state.selection && state.location)
+}
+
+function optionRow({ action, data = {}, leading, title, subtitle, drillable = false, selected = false }) {
+  const attrs = Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')
+  return `
+    <button type="button" class="option" role="option" data-option data-action="${action}" ${attrs}
+      ${drillable ? 'data-drillable="true"' : ''} aria-selected="${selected}">
+      ${leading}
+      <span class="text">
+        <span class="t1">${esc(title)}</span>
+        ${subtitle ? `<span class="t2">${esc(subtitle)}</span>` : ''}
+      </span>
+      ${drillable ? icon('chevronRight', 'caret') : ''}
+    </button>
+    <hr class="sep" />`
+}
+const BADGE_LABELS = { reason: 'Reason', specialty: 'Specialty', provider: 'Provider' }
+const badge = (type) => `<span class="badge ${type}">${BADGE_LABELS[type]}</span>`
+
+// Mirrors useAnchoredSearches: the Popular Searches shown before the member types.
+const anchored = (id, displayName, sobLineItem, specialty) => ({ id, displayName, sobLineItem, specialties: [specialty] })
+const POPULAR = [
+  anchored('pop-primary-care', 'Primary Care', SOB.primaryCare, S.primaryCare),
+  anchored('pop-obgyn', 'Obstetrics & Gynecology (OB-GYN)', SOB.specialtyCare, S.obgyn),
+  anchored('pop-cardiology', 'Cardiology', SOB.specialtyCare, S.cardiology),
+  anchored('pop-dermatology', 'Dermatology', SOB.specialtyCare, S.dermatology),
+  anchored('pop-endocrinology', 'Endocrinology', SOB.specialtyCare, S.endocrinology),
+  anchored('pop-gastroenterology', 'Gastroenterology', SOB.specialtyCare, S.gastroenterology),
+  anchored('pop-general-surgery', 'General Surgery', SOB.specialtyCare, S.generalSurgery),
+  anchored('pop-mental-health', 'Mental Health', SOB.mentalHealth, S.mentalHealthTherapy),
+  anchored('pop-ophthalmology', 'Ophthalmology', SOB.specialtyCare, S.ophthalmology),
+  anchored('pop-ortho-general', 'Orthopedic Surgery - General', SOB.specialtyCare, S.orthoGeneral),
+  anchored('pop-radiology', 'Radiology', SOB.advancedImaging, S.radiologyGeneral),
+  anchored('pop-urology', 'Urology', SOB.specialtyCare, S.urology),
+]
+
+function renderPopularPanel() {
+  const selectedId = state.selection?.id ?? ''
+  return `
+    <div class="panel-list">
+      <p class="group-label">Popular Searches</p>
+      ${POPULAR.map(
+        (p) => `<button type="button" class="option popular-option" role="option" data-option data-action="select-popular" data-id="${p.id}"
+          aria-selected="${selectedId === p.id}">${esc(p.displayName)}</button>`,
+      ).join('')}
+    </div>`
+}
+
+function renderResultsPanel() {
+  const selectedId = state.selection?.id ?? ''
+  const isEmpty = combo.query.trim() === ''
+  if (combo.loading && combo.results.length === 0) {
+    return `<div style="display:flex;flex-direction:column;gap:8px;padding:12px 16px">
+      ${'<div class="skeleton" style="height:44px"></div>'.repeat(3)}</div>`
+  }
+  if (isEmpty) return renderPopularPanel()
+  if (combo.results.length === 0) return '<p class="empty">No results found.</p>'
+  return `
+    <div class="panel-list ${combo.loading ? 'dimmed' : ''}">
+      ${combo.results
+        .map((r) =>
+          r.variant === 'providerResult'
+            ? optionRow({
+                action: 'select-provider',
+                data: { id: r.id },
+                leading: badge('provider'),
+                title: providerLabel(r.provider),
+                subtitle: `${r.provider.locations[0].name} · ${SOB.primaryCare.name}`,
+                selected: selectedId === r.id,
+              })
+            : r.variant === 'visitReasonResult'
+            ? optionRow({
+                action: 'drill-reason',
+                data: { id: r.id },
+                leading: badge('reason'),
+                title: r.visitReason.name,
+                subtitle: countLabel(r.visitReason.combos.length, 'care option'),
+                drillable: true,
+                selected: selectedId.startsWith(r.id),
+              })
+            : optionRow({
+                action: 'select-line-item',
+                data: { id: r.id },
+                leading: badge('specialty'),
+                title: r.entry.specialties.map((s) => s.name).join(', '),
+                subtitle: r.entry.sobLineItem.name,
+                selected: selectedId === r.id,
+              }),
+        )
+        .join('')}
+    </div>`
+}
+
+function panelHead({ back, eyebrow, title, desc }) {
+  return `
+    <div class="panel-head">
+      <button type="button" class="back" data-action="back" aria-label="${esc(back)}">${icon('chevronLeft')}</button>
+      <div class="titles">
+        <div>${eyebrow}</div>
+        <span class="title">${esc(title)}</span>
+        <span class="desc">${esc(desc)}</span>
+      </div>
+    </div>`
+}
+
+function renderVisitReasonPanel(visitReason) {
+  const selectedId = state.selection?.id ?? ''
+  return `
+    ${panelHead({ back: 'Back to search results', eyebrow: badge('reason'), title: visitReason.name, desc: 'What kind of care are you interested in?' })}
+    <div class="panel-list">
+      ${sortedCombos(visitReason)
+        .map((c) =>
+          optionRow({
+            action: 'select-combo',
+            data: { id: comboId(visitReason, c) },
+            leading: badge('specialty'),
+            title: c.specialty.name,
+            subtitle: c.sobLineItem.name,
+            selected: selectedId === comboId(visitReason, c),
+          }),
+        )
+        .join('')}
+    </div>`
+}
+
+function renderLevel(level) {
+  if (level.kind === 'results') return renderResultsPanel()
+  return renderVisitReasonPanel(level.visitReason)
+}
+
+const panels = () => [...els.track.children]
+
+function syncPanels() {
+  panels().forEach((panel, i) => {
+    panel.inert = i !== combo.depth
+    panel.setAttribute('aria-hidden', String(i !== combo.depth))
+  })
+  els.track.style.transform = `translateX(-${combo.depth * 100}%)`
+  updateHeight()
+}
+
+function updateHeight() {
+  const active = panels()[combo.depth]
+  if (active) els.viewport.style.height = `${active.offsetHeight}px`
+}
+
+/** Re-renders every panel in place, with no slide. */
+function renderAllPanels() {
+  els.track.classList.add('no-anim')
+  els.viewport.classList.add('no-anim')
+  els.track.innerHTML = combo.levels.map((level) => `<div class="panel">${renderLevel(level)}</div>`).join('')
+  syncPanels()
+  void els.track.offsetWidth
+  els.track.classList.remove('no-anim')
+  els.viewport.classList.remove('no-anim')
+}
+
+function rerenderPanel(index) {
+  const panel = panels()[index]
+  if (!panel) return
+  panel.innerHTML = renderLevel(combo.levels[index])
+  if (index === combo.depth) updateHeight()
+}
+
+function drill(level) {
+  for (const extra of panels().slice(combo.depth + 1)) extra.remove()
+  combo.levels = [...combo.levels.slice(0, combo.depth + 1), level]
+  els.track.insertAdjacentHTML('beforeend', `<div class="panel">${renderLevel(level)}</div>`)
+  void els.track.offsetWidth
+  combo.depth += 1
+  syncPanels()
+}
+
+function back() {
+  if (combo.depth === 0) return
+  combo.depth -= 1
+  syncPanels()
+}
+
+els.track.addEventListener('transitionend', (e) => {
+  if (e.target !== els.track || e.propertyName !== 'transform') return
+  for (const extra of panels().slice(combo.depth + 1)) extra.remove()
+  combo.levels = combo.levels.slice(0, combo.depth + 1)
+  if (combo.depth === 0) els.query.focus({ preventScroll: true })
+  else panels()[combo.depth]?.querySelector('[data-option]')?.focus({ preventScroll: true })
+})
+
+function runSearch() {
+  const query = combo.query
+  clearTimeout(combo.debounce)
+  els.clear.hidden = !query
+  if (!query.trim()) {
+    combo.results = []
+    combo.loading = false
+    rerenderPanel(0)
+    return
+  }
+  combo.loading = true
+  rerenderPanel(0)
+  const requestId = ++combo.requestId
+  combo.debounce = setTimeout(async () => {
+    const results = await mockSearch(query)
+    if (requestId !== combo.requestId) return
+    combo.results = results
+    combo.loading = false
+    rerenderPanel(0)
+  }, 150)
+}
+
+function resetToRoot() {
+  combo.levels = [{ kind: 'results' }]
+  combo.depth = 0
+  renderAllPanels()
+}
+
+function openCombo() {
+  closeZip()
+  combo.open = true
+  // Reopening a drilled-in choice lands back on its visit reason, so the member
+  // can switch to a different specialty in one click.
+  const visitReason = state.selection?.visitReason
+  combo.levels = visitReason ? [{ kind: 'results' }, { kind: 'reason', visitReason }] : [{ kind: 'results' }]
+  combo.depth = combo.levels.length - 1
+  if (visitReason && !combo.query) {
+    combo.query = visitReason.name
+    els.query.value = combo.query
+    runSearch()
+  }
+  els.popover.hidden = false
+  els.trigger.setAttribute('aria-expanded', 'true')
+  renderAllPanels()
+  requestAnimationFrame(() => {
+    if (combo.depth === 0) {
+      els.query.focus()
+      els.query.setSelectionRange(0, els.query.value.length, 'forward')
+    } else {
+      panels()[combo.depth]?.querySelector('[data-option]')?.focus({ preventScroll: true })
+    }
+  })
+}
+
+function closeCombo() {
+  combo.open = false
+  els.popover.hidden = true
+  els.trigger.setAttribute('aria-expanded', 'false')
+}
+
+function choose(selection) {
+  state.selection = selection
+  renderTrigger()
+  closeCombo()
+  els.trigger.focus()
+}
+
+els.trigger.addEventListener('click', () => (combo.open ? closeCombo() : openCombo()))
+els.query.addEventListener('input', () => {
+  combo.query = els.query.value
+  if (combo.depth !== 0 || combo.levels.length > 1) resetToRoot()
+  runSearch()
+})
+els.query.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') e.preventDefault()
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    panels()[combo.depth]?.querySelector('[data-option]')?.focus()
+  }
+})
+els.clear.addEventListener('click', () => {
+  combo.query = ''
+  els.query.value = ''
+  resetToRoot()
+  runSearch()
+  els.query.focus()
+})
+
+els.track.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-action]')
+  if (!target) return
+  const level = combo.levels[combo.depth]
+  const id = target.dataset.id
+  switch (target.dataset.action) {
+    case 'back':
+      return back()
+    case 'drill-reason':
+      return drill({ kind: 'reason', visitReason: VISIT_REASONS.find((v) => v.id === id) })
+    case 'select-popular':
+      return choose(selectLineItem(POPULAR.find((p) => p.id === id)))
+    case 'select-provider':
+      return choose(selectProvider(PRIMARY_CARE_DIRECTORY.find((p) => p.id === id)))
+    case 'select-line-item': {
+      const entry = LINE_ITEMS.find((l) => l.id === id)
+      return choose(selectLineItem(entry))
+    }
+    case 'select-combo': {
+      const row = level.visitReason.combos.find((c) => comboId(level.visitReason, c) === id)
+      return choose(selectCombo(level.visitReason, row))
+    }
+  }
+})
+
+els.track.addEventListener('keydown', (e) => {
+  const target = e.target
+  if (!target.matches('[data-option]')) return
+  const options = [...panels()[combo.depth].querySelectorAll('[data-option]')]
+  const index = options.indexOf(target)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    options[Math.min(index + 1, options.length - 1)]?.focus()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (index === 0 && combo.depth === 0) els.query.focus()
+    else options[Math.max(index - 1, 0)]?.focus()
+  } else if (e.key === 'ArrowRight' && target.dataset.drillable) {
+    e.preventDefault()
+    target.click()
+  } else if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && combo.depth > 0) {
+    e.preventDefault()
+    back()
+  }
+})
+
+/* -------------------------------------------------------- location picker */
+function renderZip() {
+  els.zipTrigger.innerHTML = `<span>${esc(state.location?.label ?? 'Zip Code')}</span>${icon('chevronsUpDown')}`
+  els.zipPopover.innerHTML = MEMBER_LOCATIONS.map(
+    (loc) => `<button type="button" class="loc-option" data-zip="${loc.zip}" aria-selected="${loc.zip === state.location?.zip}">
+        ${icon('check', 'check')}<span>${esc(loc.label)}</span></button>`,
+  ).join('')
+}
+function closeZip() {
+  els.zipPopover.hidden = true
+  els.zipTrigger.setAttribute('aria-expanded', 'false')
+}
+els.zipTrigger.addEventListener('click', () => {
+  const opening = els.zipPopover.hidden
+  closeCombo()
+  els.zipPopover.hidden = !opening
+  els.zipTrigger.setAttribute('aria-expanded', String(opening))
+})
+els.zipPopover.addEventListener('click', (e) => {
+  const option = e.target.closest('[data-zip]')
+  if (!option) return
+  state.location = MEMBER_LOCATIONS.find((l) => l.zip === option.dataset.zip)
+  renderZip()
+  closeZip()
+  renderTrigger()
+})
+
+document.addEventListener('mousedown', (e) => {
+  if (combo.open && !els.field.contains(e.target)) closeCombo()
+  if (!els.zipPopover.hidden && !els.zipField.contains(e.target)) closeZip()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  if (combo.open) {
+    closeCombo()
+    els.trigger.focus()
+  }
+  closeZip()
+})
+
+/* ---------------------------------------------------------------- results */
+let map = null
+const markers = new Map()
+
+function showSearch() {
+  state.view = 'search'
+  els.resultsView.hidden = true
+  els.searchView.hidden = false
+  window.scrollTo({ top: 0 })
+}
+
+async function runCopaySearch() {
+  if (!(state.selection && state.location)) return
+  closeCombo()
+  state.view = 'results'
+  state.results = null
+  state.activeLocationId = null
+  els.searchView.hidden = true
+  els.resultsView.hidden = false
+  window.scrollTo({ top: 0 })
+  els.resultsList.scrollTop = 0
+  renderResults()
+  const selection = state.selection
+  const { results, capped } = await mockCopaySearch(selection, state.location)
+  if (state.view !== 'results' || state.selection !== selection) return
+  state.results = results
+  state.capped = capped
+  renderResults()
+}
+
+/** What was priced, broadest first: provider or visit reason, specialty, SOB line item. */
+function selectionPath(selection) {
+  const unique = (items) => [...new Map(items.map((item) => [item.id, item])).values()]
+  return [
+    selection.provider && providerLabel(selection.provider),
+    selection.visitReason?.name,
+    unique(selection.combos.map((c) => c.specialty)).map((s) => s.name).join(', '),
+    unique(selection.combos.map((c) => c.sobLineItem)).map((l) => l.name).join(', '),
+  ].filter(Boolean)
+}
+
+const PIN_SVG = '<svg class="pin-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/></svg>'
+const SHIELD_SVG = '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>'
+const DISCLAIMER = 'Distances shown are approximate. Actual driving distance may vary.'
+
+const addressOf = (r) => `${r.location.street}, ${r.location.city}, NY ${r.location.zip}`
+const milesOf = (r) => Math.round(r.distance * 10) / 10
+const providerName = (r) => `${r.provider.name}, ${r.provider.degrees}`
+const doctorIcon = (r) =>
+  `<div class="doctor"><img src="assets/${r.provider ? `${r.provider.gender}-doctor` : 'location'}.svg" alt="" /></div>`
+const lockInLabel = (r) => `Lock in $${r.amount} Copay`
+
+function cardHtml(r) {
+  return `
+    <li id="result-${r.id}" data-location="${r.location.id}">
+      <div style="padding:12px 0">
+        <div class="rcard ${r.topChoice ? 'top' : ''} ${state.activeLocationId === r.location.id ? 'active' : ''}">
+          <div class="rcard-body">
+            <div class="rcard-top">
+              <div style="flex:1">
+                <h3>${esc(r.location.name)}</h3>
+                <div class="rcard-addr">${PIN_SVG}<div style="text-wrap:balance"><span>${esc(addressOf(r))}</span><span class="bullet">•</span><span class="nowrap">${milesOf(r)} mi</span></div></div>
+              </div>
+              <div class="rcard-amount"><span>$${r.amount}</span><p>guaranteed cost</p></div>
+            </div>
+            ${
+              r.locationOnly
+                ? ''
+                : `<div class="rcard-provider">${doctorIcon(r)}<div class="who"><h4>${esc(providerName(r))}</h4><p>${esc(r.specialty.name)}</p></div></div>`
+            }
+            <div class="rcard-chips">${r.topChoice ? '<div class="chip-top"><span>Top Choice</span></div>' : ''}</div>
+          </div>
+          <div class="rcard-foot">
+            <div class="guarantee">${SHIELD_SVG}Guaranteed price valid for ${COPAY_EXPIRY_DAYS} days</div>
+            <button type="button" class="btn" data-lock-in="${r.id}">${lockInLabel(r)}</button>
+          </div>
+          <p class="disclaimer">${DISCLAIMER}</p>
+        </div>
+      </div>
+    </li>`
+}
+
+/* ------------------------------------------------- lock-in copay modal */
+const lock = { result: null, step: 'details', submitting: false, opener: null }
+
+function lockInDetailsHtml(r) {
+  const { selection } = state
+  const subtitle = selection.combos.length === 1 ? selection.combos[0].sobLineItem.name : selection.subtitle
+  return `
+    <div class="lock-v2">
+      <button type="button" class="lock-close" data-lock-close>${icon('x')}<span class="sr-only">Close</span></button>
+      <div class="lock-head"><div><h2 id="lock-title">${esc(selection.title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>
+      <div class="lock-provider">
+        <div style="display:flex;align-items:flex-start">
+          <div style="flex:1">
+            <h3>${esc(r.location.name)}</h3>
+            <div class="lock-addr">${PIN_SVG}<div><p>${esc(addressOf(r))}</p><p>${milesOf(r)} miles away</p></div></div>
+          </div>
+          <div class="lock-amount ${r.topChoice ? 'top' : ''}">$${r.amount}</div>
+        </div>
+        ${
+          r.locationOnly
+            ? ''
+            : `<div class="rcard-provider">${doctorIcon(r)}<div class="who"><h4>${esc(providerName(r))}</h4><p>${esc(r.specialty.name)}</p></div></div>`
+        }
+        <p class="lock-phone">${icon('phone')}<a href="tel:${r.location.phone}">${r.location.phone}</a></p>
+      </div>
+      <p class="disclaimer">${DISCLAIMER}</p>
+      <div>
+        <div class="acc-item ${r.priorAuthRequired ? 'bordered' : ''}">
+          <button type="button" class="acc-trigger" aria-expanded="false" aria-controls="acc-copay">
+            <span class="label">${icon('info')}<span style="margin-right:auto">What does "lock in copay" mean?</span></span>${icon('chevronDown')}
+          </button>
+          <div class="acc-content" id="acc-copay" hidden>
+            <div class="acc-copay">
+              <div>What is a copay?</div>
+              <p>A copay is a flat fee that you pay each time you go to your doctor or fill a prescription.</p>
+              <p>This copay is valid for ${COPAY_EXPIRY_DAYS} days. Any provider, location or treatment changes may result in a different copay.</p>
+            </div>
+          </div>
+        </div>
+        ${
+          r.priorAuthRequired
+            ? `<div class="acc-item">
+                <button type="button" class="acc-trigger" aria-expanded="false" aria-controls="acc-precert">
+                  <span class="label">${icon('triangleAlert')}Important Information</span>${icon('chevronDown')}
+                </button>
+                <div class="acc-content acc-precert" id="acc-precert" hidden>
+                  <div class="precert">
+                    <div class="title">This procedure requires a pre-certification</div>
+                    <p>Pre-certification — sometimes called prior authorization or prior approval — is a health insurance requirement where your doctor requests approval from your insurance company before you receive certain treatments or care. This ensures that the treatment is covered and medically necessary.</p>
+                    <p>Please ask your provider to request pre-certification from your insurance company.</p>
+                  </div>
+                </div>
+              </div>`
+            : ''
+        }
+      </div>
+      <div class="lock-foot">
+        <div>
+          <button type="button" class="btn btn-block" data-lock-submit>${lockInLabel(r)}</button>
+        </div>
+      </div>
+    </div>`
+}
+
+function lockInSuccessHtml(r) {
+  return `
+    <div class="dialog-head">
+      <div style="display:flex;gap:4px">
+        <div class="lock-badge">${icon('lock')}${icon('check', 'check')}</div>
+        <h2 id="lock-title">Copay Successfully Locked In</h2>
+      </div>
+      <button type="button" class="x" data-lock-close>${icon('x')}<span class="sr-only">Close</span></button>
+    </div>
+    <div class="success">
+      <p>Great! You've guaranteed your copay amount. If you haven't already, schedule your appointment by contacting ${esc(r.location.name)} via <a href="tel:${r.location.phone}">${r.location.phone}</a>.</p>
+      <div class="loc-card">
+        <div class="row"><div class="sob typo-subtitle-1">${esc(r.sobLineItem.name)}</div><span class="amt">$${r.amount}</span></div>
+        <div>
+          <h6 class="typo-heading-6">${esc(r.location.name)}</h6>
+          <div class="addr2 typo-body-1"><p style="margin:0">${esc(addressOf(r))}</p><p class="mi" style="margin:0">${milesOf(r)} mi</p></div>
+          <p class="phone">${icon('phone')}<a href="tel:${r.location.phone}">${r.location.phone}</a></p>
+        </div>
+        ${r.provider ? `<div class="doc">${doctorIcon(r)}<p class="typo-subtitle-1">${esc(providerName(r))}</p></div>` : ''}
+        <p class="disclaimer">${DISCLAIMER}</p>
+      </div>
+      <div class="success-actions">
+        <button type="button" class="btn" data-lock-close>Go to Locked In Copays</button>
+        <button type="button" class="btn btn-outline-input" data-lock-close>Back to Browsing</button>
+      </div>
+    </div>`
+}
+
+function renderLockIn() {
+  const dialog = $('lock-dialog')
+  dialog.innerHTML = lock.step === 'success' ? lockInSuccessHtml(lock.result) : lockInDetailsHtml(lock.result)
+}
+
+function openLockIn(resultId, opener) {
+  lock.result = state.results.find((r) => r.id === resultId)
+  lock.step = 'details'
+  lock.submitting = false
+  lock.opener = opener
+  renderLockIn()
+  $('lock-modal').hidden = false
+  document.body.classList.add('modal-open')
+  $('lock-dialog').querySelector('[data-lock-close]').focus()
+}
+
+function closeLockIn() {
+  $('lock-modal').hidden = true
+  document.body.classList.remove('modal-open')
+  lock.opener?.focus()
+}
+
+async function submitLockIn() {
+  lock.submitting = true
+  const button = $('lock-dialog').querySelector('[data-lock-submit]')
+  button.disabled = true
+  button.innerHTML = `<span class="invisible">${lockInLabel(lock.result)}</span>${icon('loaderCircle', 'spin')}`
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  if ($('lock-modal').hidden) return
+  lock.submitting = false
+  lock.step = 'success'
+  renderLockIn()
+  $('lock-dialog').querySelector('[data-lock-close]').focus()
+}
+
+els.resultsList.addEventListener('click', (e) => {
+  const button = e.target.closest('[data-lock-in]')
+  if (button) openLockIn(button.dataset.lockIn, button)
+})
+$('lock-modal').addEventListener('click', (e) => {
+  if (e.target.closest('[data-lock-close]') || e.target.classList.contains('overlay')) return closeLockIn()
+  if (e.target.closest('[data-lock-submit]')) return submitLockIn()
+  const trigger = e.target.closest('.acc-trigger')
+  if (trigger) {
+    const open = trigger.getAttribute('aria-expanded') !== 'true'
+    trigger.setAttribute('aria-expanded', String(open))
+    $(trigger.getAttribute('aria-controls')).hidden = !open
+  }
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('lock-modal').hidden) closeLockIn()
+})
+
+/* ------------------------------------------------------- steerage card */
+const steer = { matches: [], active: -1, loading: false, timer: null }
+const placeOf = (loc) => loc.label.replace(/ \d{5}, USA$/, '')
+const searchedFor = (selection) => (selection.combos.length === 1 ? selection.combos[0].specialty.name : selection.title)
+  .replace(/ \(.*\)$/, '')
+
+// "inline": the card is an entry in the results list.
+// "slide": it slides down over the top of the list past result SLIDE_AFTER and stays docked.
+const VARIANTS = ['inline', 'slide']
+const SLIDE_AFTER = 10
+const variantParam = new URLSearchParams(window.location.search).get('variant')
+state.variant = VARIANTS.includes(variantParam) ? variantParam : 'inline'
+
+function setVariant(variant) {
+  state.variant = variant
+  const url = new URL(window.location.href)
+  if (variant === 'inline') url.searchParams.delete('variant')
+  else url.searchParams.set('variant', variant)
+  history.replaceState(null, '', url)
+  document.querySelectorAll('[data-variant]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.variant === variant)))
+  if (state.view === 'results' && state.results) {
+    const scroll = els.resultsList.scrollTop
+    renderResults()
+    els.resultsList.scrollTop = scroll
+    syncSteerDock()
+  }
+}
+document.querySelector('.variant-toggle').addEventListener('click', (e) => {
+  const button = e.target.closest('[data-variant]')
+  if (button) setVariant(button.dataset.variant)
+})
+
+function steerCardHtml() {
+  return `<li class="steer" id="steer">${steerCardInnerHtml()}</li>`
+}
+function steerDockHtml() {
+  return `<div class="steer-dock" id="steer-dock"><div class="steer-dock-inner" id="steer" inert>${steerCardInnerHtml()}</div></div>`
+}
+
+/** Slide-down variant: shows the docked banner once the list is scrolled past result SLIDE_AFTER. */
+function syncSteerDock() {
+  const dock = $('steer-dock')
+  if (!dock) return
+  const marker = document.querySelectorAll('.cards li[data-location]')[SLIDE_AFTER - 1]
+  if (!marker) return
+  const desktop = window.matchMedia('(min-width: 1024px)').matches
+  const edge = desktop ? els.resultsList.getBoundingClientRect().top : pageTopHeight()
+  const shown = marker.getBoundingClientRect().top < edge
+  if (shown === dock.classList.contains('shown')) return
+  dock.classList.toggle('shown', shown)
+  dock.firstElementChild.inert = !shown
+  if (!shown) {
+    $('steer-menu').hidden = true
+    if (dock.contains(document.activeElement)) document.activeElement.blur()
+  }
+}
+els.resultsList.addEventListener('scroll', syncSteerDock, { passive: true })
+window.addEventListener('scroll', syncSteerDock, { passive: true })
+
+// Longest first; the first one that fits the search box is shown.
+const STEER_PLACEHOLDERS = [
+  'Provider name, like "Dr. Stephen Strange" or "Dana Evans NP"',
+  'Provider name, like "Dr. Stephen Strange"',
+]
+const measureCtx = document.createElement('canvas').getContext('2d')
+
+function fitSteerPlaceholder() {
+  const input = $('steer-query')
+  if (!input) return
+  const style = getComputedStyle(input)
+  measureCtx.font = style.font
+  const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+  input.placeholder = STEER_PLACEHOLDERS.find((text) => measureCtx.measureText(text).width <= room) ?? STEER_PLACEHOLDERS.at(-1)
+}
+window.addEventListener('resize', fitSteerPlaceholder)
+
+function steerCardInnerHtml() {
+  const { selection, location } = state
+  return `
+      <div class="steer-card" role="region" aria-labelledby="steer-title">
+        <div class="steer-head">
+          <div class="steer-icon">${icon('userSearch')}</div>
+          <div>
+            <h3 id="steer-title">Looking for a specific provider?</h3>
+            <p class="lede">There are more than ${COPAY_RESULT_LIMIT} ${esc(searchedFor(selection).toLowerCase())} options near ${esc(placeOf(location))}. If you are looking for copays for a specific provider, try searching for them by name.</p>
+          </div>
+        </div>
+        <form class="steer-form" id="steer-form" autocomplete="off">
+          <label class="steer-input">
+            ${icon('search')}
+            <span class="sr-only">Provider name</span>
+            <input id="steer-query" type="text" placeholder="${esc(STEER_PLACEHOLDERS[0])}" role="combobox"
+              aria-autocomplete="list" aria-expanded="false" aria-controls="steer-menu" />
+          </label>
+          <button type="submit" class="btn">Search</button>
+          <div class="steer-menu" id="steer-menu" role="listbox" hidden></div>
+        </form>
+      </div>`
+}
+
+function renderSteerMenu(query) {
+  const menu = $('steer-menu')
+  const input = $('steer-query')
+  if (!menu) return
+  if (!query.trim()) {
+    menu.hidden = true
+    input.setAttribute('aria-expanded', 'false')
+    return
+  }
+  menu.innerHTML = steer.loading
+    ? `<div class="steer-loading">${icon('loaderCircle')}Searching providers…</div>`
+    : steer.matches.length
+    ? steer.matches
+        .map(({ provider, distance }, i) => `
+          <button type="button" class="option" role="option" data-steer-pick="${provider.id}" aria-selected="${i === steer.active}">
+            ${badge('provider')}
+            <span class="text">
+              <span class="t1">${esc(providerLabel(provider))}</span>
+              <span class="t2">${esc(provider.locations.map((l) => l.name).join(' · '))}</span>
+            </span>
+            <span class="mi">${Math.round(distance * 10) / 10} mi</span>
+          </button>`)
+        .join('')
+    : `<p class="empty">No providers match "${esc(query)}".</p>`
+  menu.hidden = false
+  input.setAttribute('aria-expanded', 'true')
+}
+
+function pickSteerProvider(providerId) {
+  const provider = PRIMARY_CARE_DIRECTORY.find((p) => p.id === providerId)
+  state.selection = selectProvider(provider, state.selection)
+  renderTrigger()
+  runCopaySearch()
+}
+
+els.resultsList.addEventListener('input', (e) => {
+  if (e.target.id !== 'steer-query') return
+  const query = e.target.value
+  clearTimeout(steer.timer)
+  steer.loading = true
+  renderSteerMenu(query)
+  steer.timer = setTimeout(() => finishSteerSearch(query), 350)
+})
+function finishSteerSearch(query) {
+  clearTimeout(steer.timer)
+  steer.loading = false
+  steer.matches = searchProviders(query, state.location)
+  steer.active = steer.matches.length ? 0 : -1
+  renderSteerMenu(query)
+}
+els.resultsList.addEventListener('keydown', (e) => {
+  if (e.target.id !== 'steer-query' || $('steer-menu').hidden) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    steer.active = (steer.active + step + steer.matches.length) % Math.max(steer.matches.length, 1)
+    renderSteerMenu(e.target.value)
+    $('steer-menu').querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  } else if (e.key === 'Escape') {
+    e.stopPropagation()
+    $('steer-menu').hidden = true
+  }
+})
+els.resultsList.addEventListener('submit', (e) => {
+  if (e.target.id !== 'steer-form') return
+  e.preventDefault()
+  const input = $('steer-query')
+  if (!input.value.trim()) return input.focus()
+  if (steer.loading) finishSteerSearch(input.value)
+  const match = steer.matches[steer.active] ?? steer.matches[0]
+  if (match) pickSteerProvider(match.provider.id)
+  else renderSteerMenu(input.value)
+})
+els.resultsList.addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-steer-pick]')
+  if (pick) return pickSteerProvider(pick.dataset.steerPick)
+  if (e.target.closest('[data-steer-jump]')) {
+    if (state.variant === 'inline') scrollToElement($('steer'))
+    setTimeout(() => $('steer-query')?.focus({ preventScroll: true }), 350)
+  }
+  if (e.target.closest('[data-back-to]')) {
+    state.selection = state.selection.from
+    renderTrigger()
+    runCopaySearch()
+  }
+})
+document.addEventListener('mousedown', (e) => {
+  const menu = $('steer-menu')
+  if (menu && !menu.hidden && !$('steer-form').contains(e.target)) menu.hidden = true
+})
+
+function countHtml() {
+  const { results, capped } = state
+  return capped
+    ? `<p class="typo-subtitle-1">Showing the top ${results.length} options</p>
+       <p class="cap-note">${icon('info')}Your search has more than ${COPAY_RESULT_LIMIT} options. Narrow it down by searching for a provider by name.</p>`
+    : `<p class="typo-subtitle-1">Showing ${results.length} of ${results.length} Available Options</p>`
+}
+
+function resultsListHtml() {
+  const { results, capped } = state
+  const items = results.map(cardHtml)
+  if (capped && state.variant === 'inline') items.splice(Math.min(STEER_AT - 1, items.length), 0, steerCardHtml())
+  const end = capped
+    ? `<div class="end-capped">
+        <p class="typo-body-2 muted">You've reached the top ${COPAY_RESULT_LIMIT} results.</p>
+        <button type="button" class="btn btn-outline" data-steer-jump>Search for a doctor by name</button>
+      </div>`
+    : `<p class="end typo-body-2">You've reached the end of the results.</p>`
+  return `
+    <ul class="cards">${items.join('')}</ul>
+    ${end}`
+}
+
+function renderResults() {
+  const { selection, location, results } = state
+  const path = selectionPath(selection)
+  const crumbs = path
+    .map((part, i) =>
+      i === path.length - 1
+        ? `<span class="current" aria-current="page">${esc(`${part} - ${location.zip}`)}</span>`
+        : `<span>${esc(part)}</span>`)
+    .join(icon('chevronRight'))
+  els.resultsList.classList.toggle('variant-slide', state.variant === 'slide')
+  els.resultsList.innerHTML = `
+    ${results && state.capped && state.variant === 'slide' ? steerDockHtml() : ''}
+    <div class="results-head" id="results-head">
+      ${selection.from ? `<button type="button" class="back-link" data-back-to>${icon('arrowLeft')}Back to all ${esc(searchedFor(selection.from))} results</button>` : ''}
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <button type="button" data-nav="home">Home</button>${icon('chevronRight')}${crumbs}
+      </nav>
+      <div class="count">${results === null ? '<div class="skeleton" style="height:24px;width:260px"></div>' : countHtml()}</div>
+    </div>
+    ${
+      results === null
+        ? `<div style="display:flex;flex-direction:column;gap:20px;padding-top:12px">
+            ${'<div class="skeleton" style="height:208px;border-radius:8px"></div>'.repeat(4)}</div>`
+        : resultsListHtml()
+    }`
+  renderMap()
+  fitSteerPlaceholder()
+  document.fonts?.ready.then(fitSteerPlaceholder)
+}
+
+// The docked header gets a shadow once the list scrolls under it.
+function syncHeadShadow() {
+  const head = $('results-head')
+  if (!head) return
+  const docked = window.matchMedia('(min-width: 1024px)').matches
+    ? els.resultsList.scrollTop > 0
+    : head.getBoundingClientRect().top <= pageTopHeight() + 1
+  head.classList.toggle('docked', docked)
+}
+els.resultsList.addEventListener('scroll', syncHeadShadow, { passive: true })
+window.addEventListener('scroll', syncHeadShadow, { passive: true })
+
+function renderMap() {
+  if (!window.L) return
+  // A fresh map per render: a reused one keeps a stale size and center from
+  // while its container was hidden on the search view.
+  map?.remove()
+  markers.clear()
+  map = L.map('map', { zoomControl: true }).setView([state.location.lat, state.location.lng], 11)
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map)
+  const member = L.circleMarker([state.location.lat, state.location.lng], {
+    radius: 7, color: '#fff', weight: 3, fillColor: '#1d4ed8', fillOpacity: 1,
+  }).bindTooltip('Your location')
+  member.addTo(map)
+  markers.set('__member', member)
+  if (!state.results) {
+    map.setView([state.location.lat, state.location.lng], 11)
+    return
+  }
+  const byLocation = new Map()
+  for (const r of state.results) {
+    if (!byLocation.has(r.location.id)) byLocation.set(r.location.id, [])
+    byLocation.get(r.location.id).push(r)
+  }
+  const bounds = L.latLngBounds([[state.location.lat, state.location.lng]])
+  for (const [locationId, group] of byLocation) {
+    const lowest = Math.min(...group.map((r) => r.amount))
+    const { lat, lng, name } = group[0].location
+    const marker = L.marker([lat, lng], {
+      icon: L.divIcon({
+        className: 'pin-wrap',
+        iconSize: [0, 0],
+        html: `<button type="button" class="pin" data-pin="${locationId}" aria-label="${esc(name)}">$${lowest}${group.length > 1 ? '+' : ''}</button>`,
+      }),
+      keyboard: false,
+    })
+    marker.on('click', () => openPinPopup(locationId, marker))
+    marker.addTo(map)
+    markers.set(locationId, marker)
+    bounds.extend([lat, lng])
+  }
+  map.on('popupclose', () => {
+    pop.locationId = null
+    setActiveLocation(null)
+  })
+  map.fitBounds(bounds, { padding: [50, 50], maxZoom: 13 })
+}
+
+/* ------------------------------------------- map pin popover (MapMarker) */
+// Mirrors MapMarker + ProviderSelectList: a popover above the pin listing every
+// provider at the location as a single-select list, with lock-in in the footer.
+// Opening it also highlights the location's cards and scrolls the list to them.
+const pop = { locationId: null, selectedId: null, popup: null }
+const displayNameOf = (r) => (r.provider && !r.locationOnly ? providerName(r) : r.location.name)
+function initialsOf(name) {
+  const parts = name.split(',')[0].trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0][0].toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+function popupHtml() {
+  const group = state.results
+    .filter((r) => r.location.id === pop.locationId)
+    .sort((a, b) => a.distance - b.distance || a.amount - b.amount)
+  const selected = group.find((r) => r.id === pop.selectedId) ?? group[0]
+  const single = group.length === 1
+  const noun = group.every((r) => r.locationOnly) ? 'location' : 'provider'
+  const header = `${group.length} ${noun}${single ? '' : 's'} available`
+  const rows = group
+    .map((r) => {
+      const isSelected = r.id === selected.id
+      const content = `
+        <span class="pp-avatar">${r.locationOnly ? icon('info') : initialsOf(displayNameOf(r))}</span>
+        <span class="pp-who">
+          <span class="pp-name">${esc(displayNameOf(r))}</span>
+          ${r.locationOnly ? '' : `<span class="pp-spec">${esc(r.specialty.name)}</span>`}
+        </span>
+        <span class="pp-cost"><span class="pp-mi">${milesOf(r)} mi</span><span class="pp-amt">$${r.amount}</span></span>`
+      return single
+        ? `<li><div class="pp-row">${content}</div></li>`
+        : `<li><button type="button" class="pp-row ${isSelected ? 'selected' : ''}" role="radio" aria-checked="${isSelected}" data-pop-select="${r.id}">
+            ${content}<span class="pp-radio">${isSelected ? icon('check') : ''}</span></button></li>`
+    })
+    .join('')
+  return `
+    <div class="pp">
+      <div class="pp-head">
+        <p class="pp-over">${header}</p>
+        <p class="pp-loc">${esc(selected.location.name)}</p>
+        <div class="pp-addr">${PIN_SVG}<span>${esc(addressOf(selected))}</span></div>
+        <p class="pp-sub">Sorted by distance</p>
+      </div>
+      <ul class="pp-list" ${single ? '' : `role="radiogroup" aria-label="${header}"`}>${rows}</ul>
+      <div class="pp-foot">
+        <div class="pp-summary">
+          ${single ? '' : `<span class="pp-selname">${esc(displayNameOf(selected))}</span>`}
+          <span class="pp-guarantee">Guaranteed price valid for ${COPAY_EXPIRY_DAYS} days</span>
+        </div>
+        <button type="button" class="btn btn-block" data-pop-lock="${selected.id}">Lock in Copay</button>
+      </div>
+    </div>`
+}
+
+function openPinPopup(locationId, marker) {
+  pop.locationId = locationId
+  pop.selectedId = null
+  pop.popup = L.popup({ className: 'pin-popup', offset: [0, -16], maxWidth: 460, minWidth: 300, closeButton: false, autoPanPadding: [16, 16] })
+    .setLatLng(marker.getLatLng())
+    .setContent(popupHtml())
+    .openOn(map)
+  pop.popup.getElement().addEventListener('click', (e) => {
+    const row = e.target.closest('[data-pop-select]')
+    if (row) {
+      pop.selectedId = row.dataset.popSelect
+      pop.popup.setContent(popupHtml())
+      return
+    }
+    const lockBtn = e.target.closest('[data-pop-lock]')
+    if (lockBtn) openLockIn(lockBtn.dataset.popLock, lockBtn)
+  })
+  setActiveLocation(locationId)
+  const first = state.results.find((r) => r.location.id === locationId)
+  if (first) scrollToResult(first.id)
+}
+
+/** Scrolls only the list, so the page itself never slides under the header. */
+function scrollToResult(id) {
+  scrollToElement(document.getElementById(`result-${id}`))
+}
+function scrollToElement(item) {
+  if (!item) return
+  const list = els.resultsList
+  const dock = $('steer-dock')
+  const overlay = state.variant === 'slide'
+    ? (dock?.classList.contains('shown') ? dock.firstElementChild.offsetHeight : 0)
+    : ($('results-head')?.offsetHeight ?? 0)
+  const docked = overlay + 8
+  if (list.scrollHeight > list.clientHeight) {
+    const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - docked
+    list.scrollTo({ top, behavior: 'smooth' })
+  } else {
+    const header = pageTopHeight()
+    window.scrollTo({ top: item.getBoundingClientRect().top + window.scrollY - header - docked, behavior: 'smooth' })
+  }
+}
+
+// With `card`, only that card is marked active; without it, every card at the location is.
+function setActiveLocation(locationId, { pan = false, card = null } = {}) {
+  state.activeLocationId = locationId
+  document.querySelectorAll('.cards li[data-location]').forEach((li) => {
+    li.querySelector('.rcard').classList.toggle('active', card ? li === card : li.dataset.location === locationId)
+  })
+  document.querySelectorAll('.pin').forEach((pin) => pin.classList.toggle('active', pin.dataset.pin === locationId))
+  const marker = markers.get(locationId)
+  if (marker) {
+    marker.setZIndexOffset(1000)
+    if (pan && !map.getBounds().contains(marker.getLatLng())) map.panTo(marker.getLatLng())
+  }
+}
+
+let hoveredCard = null
+els.resultsList.addEventListener('mouseover', (e) => {
+  const li = e.target.closest('.cards li[data-location]')
+  if (li && li !== hoveredCard) {
+    hoveredCard = li
+    setActiveLocation(li.dataset.location, { pan: true, card: li })
+  }
+})
+els.resultsList.addEventListener('mouseleave', () => {
+  hoveredCard = null
+  setActiveLocation(pop.locationId)
+})
+
+document.addEventListener('click', (e) => {
+  const nav = e.target.closest('[data-nav]')
+  if (!nav) return
+  if (nav.dataset.nav === 'home') showSearch()
+})
+
+els.form.addEventListener('submit', (e) => {
+  e.preventDefault()
+  runCopaySearch()
+})
+
+/* ------------------------------------------------------------------- init */
+$('popular').innerHTML = [
+  ['primary-care', 'Primary Care'], ['pediatrics', 'Pediatrics'], ['cardiology', 'Cardiology'],
+  ['neurology', 'Neurology'], ['ent', 'ENT'], ['mental-health', 'Mental Health'],
+]
+  .map(([file, label]) => `<div class="popular-item"><div class="circle"><img src="assets/${file}.svg" alt="" /></div><p class="typo-body-1">${label}</p></div>`)
+  .join('')
+document.querySelectorAll('[data-variant]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.variant === state.variant)))
+renderTrigger()
+renderZip()
+renderAllPanels()
+</script>
+</body>
+</html>
